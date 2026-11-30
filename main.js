@@ -12,6 +12,8 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const { DOMParser } = require('xmldom');
+const { XMLSerializer } = require('xmldom');
 const { validateConfig, sanitizeConfig, getDefaultConfig } = require('./lib/configValidator');
 
 /**
@@ -476,7 +478,7 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Sanitize SVG content to prevent XSS
+     * Sanitize SVG content to prevent XSS using XML parser
      * @param {string} svgContent - Raw SVG content
      * @returns {{valid: boolean, content?: string, error?: string}}
      */
@@ -485,45 +487,169 @@ class FloorplanVisualizer extends utils.Adapter {
             return { valid: false, error: 'SVG content must be a string' };
         }
 
-        // Check for dangerous patterns
-        const dangerousPatterns = [
-            /<script\b[^>]*>/gi,
-            /on\w+\s*=/gi,
-            /javascript:/gi,
-            /onload\s*=/gi,
-            /onerror\s*=/gi,
-            /onclick\s*=/gi,
-            /<foreignObject\b/gi,
-            /<iframe\b/gi,
-            /<embed\b/gi,
-            /<object\b/gi,
-            /<applet\b/gi,
-            /<link\b/gi,
-            /<meta\b/gi,
-            /<style\b/gi,
-            /expression\s*\(/gi,
-            /url\s*\(\s*['"]?\s*javascript:/gi
-        ];
-
-        for (const pattern of dangerousPatterns) {
-            if (pattern.test(svgContent)) {
-                return { valid: false, error: 'SVG contains potentially dangerous content' };
-            }
+        // Check for empty content
+        if (!svgContent.trim()) {
+            return { valid: false, error: 'SVG content is empty' };
         }
 
-        // Remove any remaining potentially dangerous attributes
-        const sanitized = svgContent
-            .replace(/\s+on\w+\s*=\s*["'][^"']*["']/gi, '')
-            .replace(/\s+xmlns:xlink\s*=\s*["'][^"']*["']/gi, '')
-            .replace(/\s+xlink:href\s*=\s*["'][^"']*["']/gi, '');
+        let doc;
+        try {
+            const parser = new DOMParser({
+                errorHandler: { warning: () => {}, error: () => {}, fatalError: () => {} },
+                locator: {},
+            });
+            doc = parser.parseFromString(svgContent, 'image/svg+xml');
+        } catch (e) {
+            return { valid: false, error: 'Invalid SVG XML' };
+        }
 
-        return { valid: true, content: sanitized };
+        // Check for parser errors
+        const parserErrors = doc.getElementsByTagName('parsererror');
+        if (parserErrors.length > 0) {
+            return { valid: false, error: 'Invalid SVG XML' };
+        }
+
+        // Check for SVG root element
+        const svgRoot = doc.documentElement;
+        if (!svgRoot || svgRoot.tagName !== 'svg') {
+            return { valid: false, error: 'SVG root element not found' };
+        }
+
+        // Check namespace
+        if (svgRoot.namespaceURI !== 'http://www.w3.org/2000/svg') {
+            return { valid: false, error: 'Invalid SVG namespace' };
+        }
+
+// Allowlist of safe SVG elements
+        const allowedElements = new Set(
+            [
+                'svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+                'path', 'text', 'tspan', 'tref', 'textPath', 'defs', 'use', 'symbol',
+                'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
+                'clipPath', 'mask', 'filter', 'feGaussianBlur', 'feOffset', 'feBlend',
+                'feComposite', 'feFlood', 'feColorMatrix', 'feComponentTransfer',
+                'feFuncR', 'feFuncG', 'feFuncB', 'feFuncA', 'feMorphology', 'feTile',
+                'feTurbulence', 'feDisplacementMap', 'feConvolveMatrix', 'feImage',
+                'animate', 'animateTransform', 'animateMotion', 'set', 'metadata',
+                'title', 'desc', 'view', 'hatch', 'hatchpath', 'mesh', 'meshgradient',
+                'meshpatch', 'meshrow', 'solidcolor', 'script', 'style', 'switch',
+                'a', 'text', 'textPath', 'glyph', 'glyphRef', 'altGlyph', 'altGlyphDef',
+                'altGlyphItem', 'cursor', 'view', 'font', 'font-face', 'font-face-format',
+                'font-face-name', 'font-face-src', 'font-face-uri', 'missing-glyph',
+                'hkern', 'vkern', 'mpath', 'tbreak', 'textArea', 'textPath', 'tref',
+                'glyph', 'glyphRef', 'altGlyph', 'altGlyphDef', 'altGlyphItem',
+                'missing-glyph', 'script', 'style'
+            ]
+        );
+
+        // Allowlist of safe attributes (global and common)
+        const allowedAttributes = new Set([
+            'id', 'class', 'style', 'transform', 'display', 'visibility', 'opacity',
+            'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
+            'width', 'height', 'd', 'points', 'pathLength', 'textLength',
+            'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor',
+            'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
+            'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'fill-opacity',
+            'fill-rule', 'clip-rule', 'marker-start', 'marker-mid', 'marker-end',
+            'gradientUnits', 'gradientTransform', 'spreadMethod', 'xlink:href',
+            'href', 'x', 'y', 'dx', 'dy', 'rotate', 'textLength', 'lengthAdjust',
+            'preserveAspectRatio', 'viewBox', 'version', 'baseProfile', 'xmlns',
+            'xmlns:xlink', 'xml:space', 'xml:lang', 'lang', 'id', 'class'
+        ]);
+
+        // Recursively sanitize nodes
+        const sanitizeNode = (node) => {
+            // Remove comment nodes
+            if (node.nodeType === 8) { // COMMENT_NODE
+                node.parentNode?.removeChild(node);
+                return;
+            }
+
+            // Process element nodes
+            if (node.nodeType === 1) { // ELEMENT_NODE
+                const tagName = node.tagName;
+
+                // Check if element is allowed
+                if (!allowedElements.has(tagName)) {
+                    // Replace with safe text content or remove
+                    const textContent = node.textContent || '';
+                    if (textContent.trim()) {
+                        const textNode = node.ownerDocument.createTextNode(textContent);
+                        node.parentNode?.replaceChild(textNode, node);
+                    } else {
+                        node.parentNode?.removeChild(node);
+                    }
+                    return;
+                }
+
+                // Remove disallowed attributes
+                const attrsToRemove = [];
+                for (let i = 0; i < node.attributes.length; i++) {
+                    const attr = node.attributes[i];
+                    const attrName = attr.name.toLowerCase();
+                    const attrValue = attr.value;
+
+                    // Check if attribute is allowed
+                    if (!allowedAttributes.has(attrName)) {
+                        attrsToRemove.push(attr.name);
+                        continue;
+                    }
+
+                    // Check for dangerous attribute values
+                    if (attrValue.includes('javascript:') || 
+                        attrValue.includes('data:') ||
+                        attrValue.includes('vbscript:') ||
+                        attrValue.includes('expression(')) {
+                        attrsToRemove.push(attr.name);
+                        continue;
+                    }
+
+                    // Check style attribute for dangerous CSS
+                    if (attrName === 'style' && attrValue) {
+                        const dangerousCssPatterns = [
+                            /expression\s*\(/gi,
+                            /behavior\s*:/gi,
+                            /-moz-binding/gi,
+                            /url\s*\(\s*['"]?\s*javascript:/gi,
+                        ];
+                        for (const pattern of dangerousCssPatterns) {
+                            if (pattern.test(attrValue)) {
+                                attrsToRemove.push(attr.name);
+                                break;
+                            }
+                        }
+                    }
+
+                    // Check href/xlink:href for javascript: URLs
+                    if ((attrName === 'href' || attrName === 'xlink:href') && 
+                        attrValue.trim().toLowerCase().startsWith('javascript:')) {
+                        attrsToRemove.push(attr.name);
+                    }
+                }
+
+                // Remove disallowed attributes
+                for (const attrName of attrsToRemove) {
+                    node.removeAttribute(attrName);
+                }
+
+                // Process child nodes
+                const children = Array.from(node.childNodes);
+                for (const child of children) {
+                    sanitizeNode(child);
+                }
+            };
+
+        sanitizeNode(doc.documentElement);
+
+        // Serialize back to string
+        const serializer = new XMLSerializer();
+        return { valid: true, content: serializer.serializeToString(doc) };
     }
 
     /**
      * Initialize admin API token for authentication
      */
-    async initAdminApiToken() {
+    initAdminApiToken() {
         // Check if token exists in native config
         if (this.config.adminApiToken && typeof this.config.adminApiToken === 'string' && this.config.adminApiToken.length >= 32) {
             this.adminApiToken = this.config.adminApiToken;
