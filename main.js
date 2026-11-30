@@ -520,7 +520,7 @@ class FloorplanVisualizer extends utils.Adapter {
             return { valid: false, error: 'Invalid SVG namespace' };
         }
 
-// Allowlist of safe SVG elements
+        // Allowlist of safe SVG elements
         const allowedElements = new Set(
             [
                 'svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
@@ -637,19 +637,21 @@ class FloorplanVisualizer extends utils.Adapter {
                 for (const child of children) {
                     sanitizeNode(child);
                 }
-            };
+            }
 
-        sanitizeNode(doc.documentElement);
+            sanitizeNode(doc.documentElement);
 
-        // Serialize back to string
-        const serializer = new XMLSerializer();
-        return { valid: true, content: serializer.serializeToString(doc) };
+            // Serialize back to string
+            const serializer = new XMLSerializer();
+            return { valid: true, content: serializer.serializeToString(doc) };
+        };
+
     }
 
     /**
      * Initialize admin API token for authentication
      */
-    initAdminApiToken() {
+    async initAdminApiToken() {
         // Check if token exists in native config
         if (this.config.adminApiToken && typeof this.config.adminApiToken === 'string' && this.config.adminApiToken.length >= 32) {
             this.adminApiToken = this.config.adminApiToken;

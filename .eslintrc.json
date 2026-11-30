@@ -10,7 +10,10 @@
   ],
   "parserOptions": {
     "ecmaVersion": 2022,
-    "sourceType": "commonjs"
+    "sourceType": "commonjs",
+    "ecmaFeatures": {
+      "classes": true
+    }
   },
   "rules": {
     "indent": ["error", 4],
