@@ -11,6 +11,7 @@ const path = require('path');
 const adapterDir = path.join(__dirname, '..', '..');
 
 tests.integration(adapterDir, {
+    controllerVersion: '7.2.5',
     defineAdditionalTests({ suite }) {
         suite('Floorplan Visualizer - Integration Tests', (getHarness) => {
             let harness;
