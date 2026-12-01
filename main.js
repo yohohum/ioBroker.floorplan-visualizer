@@ -115,6 +115,8 @@ class FloorplanVisualizer extends utils.Adapter {
         this.currentConfig = null;
         /** @type {Object|null} */
         this.objectsCache = null;
+        /** @type {Map<string, {count: number, resetTime: number}>} */
+        this.loginAttempts = new Map();
 
         this.on('ready', this.onReady.bind(this));
         this.on('unload', this.onUnload.bind(this));
@@ -395,7 +397,7 @@ class FloorplanVisualizer extends utils.Adapter {
      */
     requireAdminAuth(req, res, next) {
         // Check session authentication
-        if (req.session && req.session.authenticated && req.session.adminToken === this.adminApiToken) {
+        if (req.session && req.session.authenticated) {
             return next();
         }
 
@@ -1172,6 +1174,47 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
+     * Clean up expired login attempt records
+     */
+    cleanupLoginAttempts() {
+        const now = Date.now();
+        for (const [ip, data] of this.loginAttempts.entries()) {
+            if (data.resetTime < now) {
+                this.loginAttempts.delete(ip);
+            }
+        }
+    }
+
+    /**
+     * Check if IP is rate limited for login
+     * @param {string} ip
+     * @returns {boolean}
+     */
+    isLoginRateLimited(ip) {
+        this.cleanupLoginAttempts();
+        const data = this.loginAttempts.get(ip);
+        if (!data) return false;
+        // Allow max 5 attempts per 15 minutes
+        return data.count >= 5 && data.resetTime > Date.now();
+    }
+
+    /**
+     * Record a login attempt
+     * @param {string} ip
+     * @param {boolean} success
+     */
+    recordLoginAttempt(ip, success) {
+        if (success) {
+            this.loginAttempts.delete(ip);
+            return;
+        }
+        const now = Date.now();
+        const data = this.loginAttempts.get(ip) || { count: 0, resetTime: now + 15 * 60 * 1000 }; // 15 minutes
+        data.count++;
+        this.loginAttempts.set(ip, data);
+    }
+
+    /**
      * Start HTTP server
      * @param {number} port
      * @param {'admin'|'presentation'} kind
@@ -1275,33 +1318,90 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // Session middleware for admin authentication
         app.use(cookieParser());
+        // Determine if we're in production (HTTPS) - check for X-Forwarded-Proto header or direct HTTPS
+        const isProduction = this.config.secure === true || process.env.NODE_ENV === 'production';
         app.use(session({
             secret: this.sessionSecret,
             resave: false,
             saveUninitialized: false,
             cookie: {
                 httpOnly: true,
-                secure: false, // Set to true in production with HTTPS
-                sameSite: 'lax',
+                secure: isProduction, // Secure cookies only in production (HTTPS)
+                sameSite: 'strict', // Strict CSRF protection
                 maxAge: 24 * 60 * 60 * 1000 // 24 hours
             }
         }));
+
+        // Origin validation middleware for unsafe methods (CSRF protection)
+        app.use((req, res, next) => {
+            // Only validate Origin for unsafe methods
+            if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+                const origin = req.headers.origin;
+                const adminPort = this.config.adminPort || 8083;
+                const presentationPort = this.config.presentationPort || 8084;
+                const allowedOrigins = [
+                    `http://localhost:${adminPort}`,
+                    `http://localhost:${presentationPort}`,
+                    `http://127.0.0.1:${adminPort}`,
+                    `http://127.0.0.1:${presentationPort}`
+                ];
+                
+                // In production with HTTPS, also allow https origins
+                if (isProduction) {
+                    allowedOrigins.push(
+                        `https://localhost:${adminPort}`,
+                        `https://localhost:${presentationPort}`,
+                        `https://127.0.0.1:${adminPort}`,
+                        `https://127.0.0.1:${presentationPort}`
+                    );
+                }
+                
+                // If Origin header is present, it must be in allowed list
+                // If Origin is missing, we allow it (for direct API calls) but SameSite=strict cookie will protect
+                if (origin && !allowedOrigins.includes(origin)) {
+                    this.log.warn(`Invalid Origin header from ${req.ip}: ${origin} for ${req.method} ${req.path}`);
+                    return res.status(403).json({ error: 'Invalid Origin' });
+                }
+            }
+            next();
+        });
 
         // Version endpoint (public)
         app.get('/api/version', (req, res) => {
             res.json({ version: this.version });
         });
 
-        // Login endpoint
+        // Login endpoint with rate limiting
         app.post('/api/login', express.json(), (req, res) => {
-            const { token } = req.body;
-            if (token && token === this.adminApiToken) {
-                req.session.authenticated = true;
-                req.session.adminToken = token;
-                res.json({ success: true });
-            } else {
-                res.status(401).json({ error: 'Invalid token' });
+            const ip = req.ip;
+            
+            // Check rate limiting
+            if (self.isLoginRateLimited(ip)) {
+                return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
             }
+            
+            const { token } = req.body;
+            const success = token && token === this.adminApiToken;
+            
+            // Record attempt (will be cleaned up on success)
+            self.recordLoginAttempt(ip, success);
+            
+            if (!success) {
+                // Return same error for invalid token to prevent token enumeration
+                return res.status(401).json({ error: 'Invalid token' });
+            }
+            
+            // Regenerate session to prevent session fixation
+            req.session.regenerate((err) => {
+                if (err) {
+                    this.log.error(`Session regeneration failed: ${err.message}`);
+                    return res.status(500).json({ error: 'Login failed' });
+                }
+                req.session.authenticated = true;
+                // Don't store admin token in session - use session authentication flag only
+                req.session.authenticated = true;
+                res.json({ success: true });
+            });
         });
 
         // Logout endpoint
@@ -1779,10 +1879,14 @@ class FloorplanVisualizer extends utils.Adapter {
                             for (const device of layer.devices) {
                                 if (!device || typeof device !== 'object') continue;
 
+                                // Only allow known device types; unknown types default to 'indicator' (read-only)
+                                const validObjTypes = ['switch', 'indicator', 'value'];
+                                const objType = validObjTypes.includes(device.objType) ? device.objType : 'indicator';
+
                                 const publicDevice = {
                                     id: typeof device.id === 'string' ? device.id : '',
                                     name: typeof device.name === 'string' ? device.name : '',
-                                    objType: ['switch', 'indicator', 'value'].includes(device.objType) ? device.objType : 'switch',
+                                    objType: objType,
                                     stateIds: Array.isArray(device.stateIds) ? device.stateIds.filter(id => typeof id === 'string') : [],
                                     x: typeof device.x === 'number' && device.x >= 0 && device.x <= 100 ? device.x : 50,
                                     y: typeof device.y === 'number' && device.y >= 0 && device.y <= 100 ? device.y : 50,
