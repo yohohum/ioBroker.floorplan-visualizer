@@ -141,16 +141,39 @@ class FloorplanVisualizer extends utils.Adapter {
         // Validate and normalize config
         this.validateAndNormalizeConfig();
 
-        // Start HTTP servers with separate apps
+        // Start HTTP servers with separate apps and rollback on failure
         try {
             await this.startServer(this.config.adminPort, 'admin');
-            await this.startServer(this.config.presentationPort, 'presentation');
+            try {
+                await this.startServer(this.config.presentationPort, 'presentation');
+            } catch (e) {
+                // Rollback: close admin server if presentation failed
+                this.log.error(`Presentation server failed to start, rolling back admin server: ${e.message}`);
+                await this.closeServer(this.adminServer, 'admin');
+                this.adminServer = null;
+                throw e;
+            }
         } catch (e) {
             this.log.error(`Failed to start servers: ${e.message}`);
             throw e;
         }
 
         this.log.info('Adapter started successfully');
+    }
+
+    /**
+     * Close a server gracefully
+     * @param {http.Server|null} server
+     * @param {string} kind
+     */
+    async closeServer(server, kind) {
+        if (!server) return;
+        try {
+            await new Promise((resolve) => server.close(resolve));
+            this.log.debug(`${kind} server closed`);
+        } catch (e) {
+            this.log.warn(`Error closing ${kind} server: ${e.message}`);
+        }
     }
 
     /**
@@ -192,19 +215,34 @@ class FloorplanVisualizer extends utils.Adapter {
 
     /**
      * Load config and build allowlist of state IDs that presentation can access
+     * Throws on error to ensure caller can handle failures
      */
     async loadConfigAndBuildAllowlist() {
-        try {
-            const state = await this.getStateAsync('config');
-            if (state && state.val) {
-                const parsed = JSON.parse(state.val);
-                // Sanitize config to ensure valid structure
-                this.currentConfig = sanitizeConfig(parsed);
-                this.buildPresentationAllowlist(this.currentConfig);
-            }
-        } catch (e) {
-            this.log.warn(`Could not load config for allowlist: ${e.message}`);
+        const state = await this.getStateAsync('config');
+        if (!state || !state.val) {
+            // No config yet - start with empty allowlist
+            this.currentConfig = getDefaultConfig();
+            this.buildPresentationAllowlist(this.currentConfig);
+            return;
         }
+
+        let parsed;
+        try {
+            parsed = JSON.parse(state.val);
+        } catch (e) {
+            throw new Error(`Invalid config JSON: ${e.message}`);
+        }
+
+        // Validate config structure
+        const validation = validateConfig(parsed);
+        if (!validation.isValid()) {
+            const errorMsg = validation.errors.map(e => `${e.path}: ${e.message}`).join('; ');
+            throw new Error(`Config validation failed: ${errorMsg}`);
+        }
+
+        // Sanitize config to ensure valid structure
+        this.currentConfig = sanitizeConfig(parsed);
+        this.buildPresentationAllowlist(this.currentConfig);
     }
 
     /**
@@ -231,6 +269,42 @@ class FloorplanVisualizer extends utils.Adapter {
             }
         }
         this.log.debug(`Presentation allowlist contains ${this.allowedPresentationStateIds.size} state IDs`);
+    }
+
+    /**
+     * Build allowlist from a config object (without modifying current state)
+     * @param {Object} config
+     * @returns {Set<string>}
+     */
+    buildAllowlistFromConfig(config) {
+        const allowlist = new Set();
+        if (!config || !Array.isArray(config.floors)) return allowlist;
+
+        for (const floor of config.floors) {
+            if (!Array.isArray(floor.layers)) continue;
+            for (const layer of floor.layers) {
+                if (!Array.isArray(layer.devices)) continue;
+                for (const device of layer.devices) {
+                    if (Array.isArray(device.stateIds)) {
+                        for (const stateId of device.stateIds) {
+                            if (stateId && typeof stateId === 'string') {
+                                allowlist.add(stateId);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return allowlist;
+    }
+
+    /**
+     * Apply a new allowlist atomically
+     * @param {Set<string>} newAllowlist
+     */
+    applyAllowlist(newAllowlist) {
+        this.allowedPresentationStateIds = newAllowlist;
+        this.log.debug(`Presentation allowlist updated, contains ${this.allowedPresentationStateIds.size} state IDs`);
     }
 
     /**
@@ -440,7 +514,22 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Validate file content by checking magic bytes/signatures
+     * Check if buffer contains SVG content (handles XML declaration and BOM)
+     * @param {Buffer} data
+     * @returns {boolean}
+     */
+    isSvgContent(data) {
+        if (data.length < 5) return false;
+        // Convert first 100 bytes to string to check for SVG
+        const str = data.toString('utf8', 0, Math.min(100, data.length));
+        // Remove BOM if present
+        const cleaned = str.replace(/^\uFEFF/, '');
+        // Check for optional XML declaration followed by <svg
+        return /^(\s*<\?xml[^?]*\?>\s*)?\s*<svg/i.test(cleaned);
+    }
+
+    /**
+     * Validate file content by checking magic bytes/signatures and structure
      * @param {Buffer} data - File data buffer
      * @param {string} filename - Original filename for extension check
      * @returns {{valid: boolean, mimeType: string, error?: string}}
@@ -450,13 +539,30 @@ class FloorplanVisualizer extends utils.Adapter {
             return { valid: false, mimeType: '', error: 'Empty file' };
         }
 
-        // Check file signatures (magic bytes)
+        // Limit file size
+        const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+        if (data.length > MAX_FILE_SIZE) {
+            return { valid: false, mimeType: '', error: 'File too large (max 10MB)' };
+        }
+
+        // Check file signatures (magic bytes) and validate structure
         let mimeType = '';
-        if (data.length >= 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) {
+        if (data.length >= 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47 &&
+            data[4] === 0x0d && data[5] === 0x0a && data[6] === 0x1a && data[7] === 0x0a) {
+            // Full PNG signature: 89 50 4E 47 0D 0A 1A 0A
             mimeType = 'image/png';
-        } else if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+            // Validate PNG structure - check for IHDR chunk
+            if (!this.validatePngStructure(data)) {
+                return { valid: false, mimeType: '', error: 'Invalid PNG structure' };
+            }
+        } else if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+            // JPEG signature: FF D8 FF
             mimeType = 'image/jpeg';
-        } else if (data.length >= 5 && data.toString('utf8', 0, 5).trim().startsWith('<svg')) {
+            // Validate JPEG structure - check for proper markers
+            if (!this.validateJpegStructure(data)) {
+                return { valid: false, mimeType: '', error: 'Invalid JPEG structure' };
+            }
+        } else if (this.isSvgContent(data)) {
             mimeType = 'image/svg+xml';
         } else {
             return { valid: false, mimeType: '', error: 'Unsupported file type. Only PNG, JPEG, and SVG are allowed.' };
@@ -478,6 +584,157 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
+     * Validate PNG structure by checking for IHDR chunk and basic chunk structure
+     * @param {Buffer} data - PNG file data
+     * @returns {boolean}
+     */
+    validatePngStructure(data) {
+        // PNG signature is 8 bytes, first chunk starts at offset 8
+        // IHDR chunk must be first chunk
+        if (data.length < 33) { // 8 signature + 4 length + 4 type + 13 data + 4 CRC = 33 minimum
+            return false;
+        }
+
+        // Check first chunk is IHDR
+        const chunkLength = data.readUInt32BE(8);
+        const chunkType = data.toString('ascii', 12, 16);
+
+        if (chunkType !== 'IHDR') {
+            return false;
+        }
+
+        // IHDR data should be 13 bytes
+        if (chunkLength !== 13) {
+            return false;
+        }
+
+        // Basic validation: width and height should be > 0
+        const width = data.readUInt32BE(16);
+        const height = data.readUInt32BE(20);
+        if (width === 0 || height === 0) {
+            return false;
+        }
+
+        // Reasonable size limits to prevent decompression bombs
+        const MAX_DIMENSION = 32768;
+        if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+            return false;
+        }
+
+        // Verify the file ends with IEND chunk
+        // Search for IEND from the end
+        const iendIndex = data.lastIndexOf(Buffer.from('IEND', 'ascii'));
+        if (iendIndex === -1 || iendIndex < 33) {
+            return false;
+        }
+
+        // IEND chunk should have length 0 and be near the end
+        if (iendIndex > data.length - 4) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Validate JPEG structure by checking for proper markers
+     * @param {Buffer} data - JPEG file data
+     * @returns {boolean}
+     */
+    validateJpegStructure(data) {
+        // JPEG must start with SOI marker (FF D8)
+        if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
+            return false;
+        }
+
+        // Must end with EOI marker (FF D9)
+        if (data[data.length - 2] !== 0xff || data[data.length - 1] !== 0xd9) {
+            return false;
+        }
+
+        // Scan for valid markers and basic structure
+        let offset = 2;
+        let foundSof = false; // Start of Frame marker
+        let markerCount = 0;
+
+        while (offset < data.length - 2) {
+            if (data[offset] !== 0xff) {
+                // Not a marker, invalid JPEG
+                return false;
+            }
+
+            const marker = data[offset + 1];
+            markerCount++;
+
+            // Prevent infinite loops / excessive markers
+            if (markerCount > 100) {
+                return false;
+            }
+
+            // Standalone markers (no length field)
+            if (marker === 0xd8) { // SOI
+                offset += 2;
+                continue;
+            }
+            if (marker === 0xd9) { // EOI
+                offset += 2;
+                break;
+            }
+            if (marker >= 0xd0 && marker <= 0xd7) { // RST0-RST7
+                offset += 2;
+                continue;
+            }
+            if (marker === 0x01) { // TEM
+                offset += 2;
+                continue;
+            }
+
+            // Markers with length field
+            if (offset + 3 >= data.length) {
+                return false;
+            }
+
+            const length = data.readUInt16BE(offset + 2);
+            if (length < 2) {
+                return false;
+            }
+
+            // Check for SOF markers (Start of Frame) - baseline DCT
+            if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
+                (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+                foundSof = true;
+                // SOF has at least 8 bytes of data (length >= 8)
+                if (length < 8) {
+                    return false;
+                }
+                // Check dimensions
+                if (offset + 6 < data.length) {
+                    const height = data.readUInt16BE(offset + 4);
+                    const width = data.readUInt16BE(offset + 6);
+                    if (width === 0 || height === 0) {
+                        return false;
+                    }
+                    const MAX_DIMENSION = 32768;
+                    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                        return false;
+                    }
+                }
+            }
+
+            // Skip to next marker
+            offset += 2 + length;
+
+            // Safety check
+            if (offset > data.length) {
+                return false;
+            }
+        }
+
+        // Must have found at least one SOF marker
+        return foundSof;
+    }
+
+    /**
      * Sanitize SVG content to prevent XSS using XML parser
      * @param {string} svgContent - Raw SVG content
      * @returns {{valid: boolean, content?: string, error?: string}}
@@ -492,18 +749,43 @@ class FloorplanVisualizer extends utils.Adapter {
             return { valid: false, error: 'SVG content is empty' };
         }
 
+        // Limit SVG size to prevent resource exhaustion
+        const MAX_SVG_SIZE = 1024 * 1024; // 1MB
+        if (Buffer.byteLength(svgContent, 'utf8') > MAX_SVG_SIZE) {
+            return { valid: false, error: 'SVG content exceeds maximum size' };
+        }
+
+        // XXE protection: reject DOCTYPE declarations and external entity references
+        // Check before parsing to prevent any entity expansion
+        const doctypePattern = /<!DOCTYPE\s+/i;
+        const entityPattern = /<!ENTITY\s+/i;
+        if (doctypePattern.test(svgContent) || entityPattern.test(svgContent)) {
+            return { valid: false, error: 'SVG contains DOCTYPE or entity declarations which are not allowed' };
+        }
+
         let doc;
+        let parseError = null;
         try {
+            // Create parser with error collection
             const parser = new DOMParser({
-                errorHandler: { warning: () => {}, error: () => {}, fatalError: () => {} },
-                locator: {},
+                errorHandler: {
+                    warning: (msg) => { parseError = msg; },
+                    error: (msg) => { parseError = msg; },
+                    fatalError: (msg) => { parseError = msg; }
+                },
+                locator: {}
             });
             doc = parser.parseFromString(svgContent, 'image/svg+xml');
         } catch (e) {
             return { valid: false, error: 'Invalid SVG XML' };
         }
 
-        // Check for parser errors
+        // Check for parser errors collected during parsing
+        if (parseError) {
+            return { valid: false, error: 'Invalid SVG XML: parse error' };
+        }
+
+        // Check for parsererror element (indicates malformed XML)
         const parserErrors = doc.getElementsByTagName('parsererror');
         if (parserErrors.length > 0) {
             return { valid: false, error: 'Invalid SVG XML' };
@@ -520,42 +802,41 @@ class FloorplanVisualizer extends utils.Adapter {
             return { valid: false, error: 'Invalid SVG namespace' };
         }
 
-        // Allowlist of safe SVG elements
-        const allowedElements = new Set(
-            [
-                'svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
-                'path', 'text', 'tspan', 'tref', 'textPath', 'defs', 'use', 'symbol',
-                'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
-                'clipPath', 'mask', 'filter', 'feGaussianBlur', 'feOffset', 'feBlend',
-                'feComposite', 'feFlood', 'feColorMatrix', 'feComponentTransfer',
-                'feFuncR', 'feFuncG', 'feFuncB', 'feFuncA', 'feMorphology', 'feTile',
-                'feTurbulence', 'feDisplacementMap', 'feConvolveMatrix', 'feImage',
-                'animate', 'animateTransform', 'animateMotion', 'set', 'metadata',
-                'title', 'desc', 'view', 'hatch', 'hatchpath', 'mesh', 'meshgradient',
-                'meshpatch', 'meshrow', 'solidcolor', 'script', 'style', 'switch',
-                'a', 'text', 'textPath', 'glyph', 'glyphRef', 'altGlyph', 'altGlyphDef',
-                'altGlyphItem', 'cursor', 'view', 'font', 'font-face', 'font-face-format',
-                'font-face-name', 'font-face-src', 'font-face-uri', 'missing-glyph',
-                'hkern', 'vkern', 'mpath', 'tbreak', 'textArea', 'textPath', 'tref',
-                'glyph', 'glyphRef', 'altGlyph', 'altGlyphDef', 'altGlyphItem',
-                'missing-glyph', 'script', 'style'
-            ]
-        );
+        // Strict allowlist of safe SVG elements - only static rendering primitives
+        // No script, style, animation, external references, or font elements
+        const allowedElements = new Set([
+            'svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+            'path', 'text', 'tspan', 'defs', 'symbol',
+            'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
+            'clipPath', 'mask', 'filter', 'feGaussianBlur', 'feOffset', 'feBlend',
+            'feComposite', 'feFlood', 'feColorMatrix', 'feComponentTransfer',
+            'feFuncR', 'feFuncG', 'feFuncB', 'feFuncA', 'feMorphology', 'feTile',
+            'feTurbulence', 'feDisplacementMap', 'feConvolveMatrix',
+            'metadata', 'title', 'desc'
+        ]);
 
-        // Allowlist of safe attributes (global and common)
+        // Strict allowlist of safe attributes
+        // No href, xlink:href, style (handled separately), event handlers
         const allowedAttributes = new Set([
-            'id', 'class', 'style', 'transform', 'display', 'visibility', 'opacity',
+            'id', 'class', 'transform', 'display', 'visibility', 'opacity',
             'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
             'width', 'height', 'd', 'points', 'pathLength', 'textLength',
             'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor',
             'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
             'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'fill-opacity',
             'fill-rule', 'clip-rule', 'marker-start', 'marker-mid', 'marker-end',
-            'gradientUnits', 'gradientTransform', 'spreadMethod', 'xlink:href',
-            'href', 'x', 'y', 'dx', 'dy', 'rotate', 'textLength', 'lengthAdjust',
+            'gradientUnits', 'gradientTransform', 'spreadMethod', 'offset', 'stop-color', 'stop-opacity',
             'preserveAspectRatio', 'viewBox', 'version', 'baseProfile', 'xmlns',
-            'xmlns:xlink', 'xml:space', 'xml:lang', 'lang', 'id', 'class'
+            'xml:space', 'xml:lang', 'lang', 'in', 'in2', 'result', 'operator', 'k1', 'k2', 'k3', 'k4',
+            'radius', 'dx', 'dy', 'rotate', 'lengthAdjust', 'filterUnits', 'primitiveUnits',
+            'kernelMatrix', 'kernelUnitLength', 'order', 'exponent', 'baseFrequency', 'numOctaves',
+            'seed', 'stitchTiles', 'type', 'values', 'keyTimes', 'keySplines', 'calcMode',
+            'begin', 'end', 'dur', 'repeatCount', 'repeatDur', 'min', 'max', 'by', 'from', 'to'
         ]);
+
+        // Limit nesting depth to prevent resource exhaustion
+        const MAX_NESTING_DEPTH = 100;
+        let currentDepth = 0;
 
         // Recursively sanitize nodes
         const sanitizeNode = (node) => {
@@ -567,6 +848,21 @@ class FloorplanVisualizer extends utils.Adapter {
 
             // Process element nodes
             if (node.nodeType === 1) { // ELEMENT_NODE
+                // Check nesting depth
+                currentDepth++;
+                if (currentDepth > MAX_NESTING_DEPTH) {
+                    currentDepth--;
+                    // Replace with text content or remove
+                    const textContent = node.textContent || '';
+                    if (textContent.trim()) {
+                        const textNode = node.ownerDocument.createTextNode(textContent);
+                        node.parentNode?.replaceChild(textNode, node);
+                    } else {
+                        node.parentNode?.removeChild(node);
+                    }
+                    return;
+                }
+
                 const tagName = node.tagName;
 
                 // Check if element is allowed
@@ -579,6 +875,7 @@ class FloorplanVisualizer extends utils.Adapter {
                     } else {
                         node.parentNode?.removeChild(node);
                     }
+                    currentDepth--;
                     return;
                 }
 
@@ -611,6 +908,7 @@ class FloorplanVisualizer extends utils.Adapter {
                             /behavior\s*:/gi,
                             /-moz-binding/gi,
                             /url\s*\(\s*['"]?\s*javascript:/gi,
+                            /@import/gi,
                         ];
                         for (const pattern of dangerousCssPatterns) {
                             if (pattern.test(attrValue)) {
@@ -618,12 +916,6 @@ class FloorplanVisualizer extends utils.Adapter {
                                 break;
                             }
                         }
-                    }
-
-                    // Check href/xlink:href for javascript: URLs
-                    if ((attrName === 'href' || attrName === 'xlink:href') && 
-                        attrValue.trim().toLowerCase().startsWith('javascript:')) {
-                        attrsToRemove.push(attr.name);
                     }
                 }
 
@@ -637,20 +929,122 @@ class FloorplanVisualizer extends utils.Adapter {
                 for (const child of children) {
                     sanitizeNode(child);
                 }
+
+                currentDepth--;
             }
-
-            sanitizeNode(doc.documentElement);
-
-            // Serialize back to string
-            const serializer = new XMLSerializer();
-            return { valid: true, content: serializer.serializeToString(doc) };
         };
 
+        // Process the document
+        sanitizeNode(doc.documentElement);
+
+        // Serialize back to string
+        const serializer = new XMLSerializer();
+        return { valid: true, content: serializer.serializeToString(doc) };
     }
 
     /**
-     * Initialize admin API token for authentication
+     * Safely write file atomically with symlink protection
+     * @param {string} filePath - Destination file path
+     * @param {Buffer|string} content - File content
+     * @returns {Promise<void>}
      */
+    async writeFileAtomic(filePath, content) {
+        const dir = path.dirname(filePath);
+        const baseName = path.basename(filePath);
+        // Create unique temp filename in same directory
+        const tempName = `.${baseName}.tmp.${crypto.randomBytes(16).toString('hex')}`;
+        const tempPath = path.join(dir, tempName);
+
+        // Resolve paths to ensure they're within upload directory
+        const resolvedUploadDir = path.resolve(this.uploadDir);
+        const resolvedDir = path.resolve(dir);
+        const resolvedFilePath = path.resolve(filePath);
+        const resolvedTempPath = path.resolve(tempPath);
+
+        // Verify all paths are within upload directory
+        if (!resolvedDir.startsWith(resolvedUploadDir + path.sep) && resolvedDir !== resolvedUploadDir) {
+            throw new Error('Invalid directory path');
+        }
+        if (!resolvedFilePath.startsWith(resolvedUploadDir + path.sep) && resolvedFilePath !== resolvedUploadDir) {
+            throw new Error('Invalid file path');
+        }
+        if (!resolvedTempPath.startsWith(resolvedUploadDir + path.sep) && resolvedTempPath !== resolvedUploadDir) {
+            throw new Error('Invalid temp file path');
+        }
+
+        // Ensure directory exists
+        if (!fs.existsSync(resolvedDir)) {
+            fs.mkdirSync(resolvedDir, { recursive: true });
+        }
+
+        // Use O_EXCL flag to prevent overwrite and follow symlinks
+        // Write to temp file first
+        let fd;
+        try {
+            fd = fs.openSync(tempPath, 'wx'); // 'wx' = write, exclusive create, fail if exists
+        } catch (e) {
+            if (e.code === 'EEXIST') {
+                throw new Error('File already exists');
+            }
+            throw e;
+        }
+
+        try {
+            fs.writeSync(fd, content);
+            fs.closeSync(fd);
+            fd = null;
+
+            // Check if destination file already exists before rename
+            // This prevents overwrite (renameSync on POSIX overwrites by default)
+            if (fs.existsSync(filePath)) {
+                throw new Error('File already exists');
+            }
+
+            // Atomic rename
+            fs.renameSync(tempPath, filePath);
+        } catch (e) {
+            // Cleanup temp file on error
+            if (fd !== null) {
+                try { fs.closeSync(fd); } catch (_) { /* ignore */ }
+            }
+            try { fs.unlinkSync(tempPath); } catch (_) { /* ignore */ }
+            throw e;
+        }
+    }
+
+    /**
+     * Check if path is a symlink or contains symlinks in its components
+     * @param {string} filePath - Path to check
+     * @returns {boolean} true if safe (no symlinks)
+     */
+    isPathSafeFromSymlinks(filePath) {
+        try {
+            const resolvedUploadDir = path.resolve(this.uploadDir);
+            const resolvedFilePath = path.resolve(filePath);
+
+            // Check each component of the path for symlinks
+            let currentPath = resolvedUploadDir;
+            const relativeParts = path.relative(resolvedUploadDir, resolvedFilePath).split(path.sep);
+
+            for (const part of relativeParts) {
+                currentPath = path.join(currentPath, part);
+                try {
+                    const stats = fs.lstatSync(currentPath);
+                    if (stats.isSymbolicLink()) {
+                        return false;
+                    }
+                } catch (e) {
+                    // If we can't stat, it might not exist yet - that's ok for new files
+                    if (e.code !== 'ENOENT') {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
     async initAdminApiToken() {
         // Check if token exists in native config
         if (this.config.adminApiToken && typeof this.config.adminApiToken === 'string' && this.config.adminApiToken.length >= 32) {
@@ -690,7 +1084,7 @@ class FloorplanVisualizer extends utils.Adapter {
                 return reject(new Error(`Invalid bind address: ${bindAddress}`));
             }
 
-            // Check for port conflict
+            // Check for port conflict with already STARTED servers
             if (this.adminServer && kind === 'presentation' && this.getServerPort(this.adminServer) === portNum) {
                 return reject(new Error(`Admin and presentation ports cannot be the same: ${portNum}`));
             }
@@ -703,6 +1097,12 @@ class FloorplanVisualizer extends utils.Adapter {
 
             server.listen(portNum, bindAddress, () => {
                 this.log.info(`${kind} server listening on ${bindAddress}:${portNum}`);
+                // Only assign server reference AFTER successful listen
+                if (kind === 'admin') {
+                    this.adminServer = server;
+                } else {
+                    this.presentationServer = server;
+                }
                 resolve(server);
             });
 
@@ -716,12 +1116,6 @@ class FloorplanVisualizer extends utils.Adapter {
                 }
                 reject(err);
             });
-
-            if (kind === 'admin') {
-                this.adminServer = server;
-            } else {
-                this.presentationServer = server;
-            }
         });
     }
 
@@ -834,49 +1228,44 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (data.length > 10 * 1024 * 1024) {
                     return res.status(400).json({ error: 'File too large (max 10MB)' });
                 }
-                
+
                 // Validate file content (MIME type and signature)
                 const mimeValidation = self.validateFileContent(data, safeName);
                 if (!mimeValidation.valid) {
                     return res.status(400).json({ error: mimeValidation.error });
                 }
-                
+
+                const filePath = path.join(self.uploadDir, safeName);
+
                 // Check for SVG content and sanitize if needed
+                let contentToWrite;
                 if (mimeValidation.mimeType === 'image/svg+xml') {
                     const sanitizedSvg = self.sanitizeSvgContent(data.toString('utf8'));
                     if (!sanitizedSvg.valid) {
                         return res.status(400).json({ error: sanitizedSvg.error });
                     }
-                    // Write sanitized SVG
-                    const filePath = path.join(self.uploadDir, safeName);
-                    // Ensure path is within upload directory using proper containment check
-                    const resolvedUploadDir = path.resolve(self.uploadDir);
-                    const resolvedFilePath = path.resolve(filePath);
-                    if (!resolvedFilePath.startsWith(resolvedUploadDir + path.sep) && resolvedFilePath !== resolvedUploadDir) {
-                        return res.status(400).json({ error: 'Invalid file path' });
-                    }
-                    // Check for existing file to prevent overwrite
-                    if (fs.existsSync(filePath)) {
-                        return res.status(409).json({ error: 'File already exists' });
-                    }
-                    fs.writeFileSync(filePath, sanitizedSvg.content);
-                    res.json({ success: true, url: '/uploads/' + safeName });
+                    contentToWrite = sanitizedSvg.content;
                 } else {
-                    // For binary files (PNG, JPEG), write directly
-                    const filePath = path.join(self.uploadDir, safeName);
-                    // Ensure path is within upload directory using proper containment check
-                    const resolvedUploadDir = path.resolve(self.uploadDir);
-                    const resolvedFilePath = path.resolve(filePath);
-                    if (!resolvedFilePath.startsWith(resolvedUploadDir + path.sep) && resolvedFilePath !== resolvedUploadDir) {
-                        return res.status(400).json({ error: 'Invalid file path' });
-                    }
-                    // Check for existing file to prevent overwrite
-                    if (fs.existsSync(filePath)) {
+                    // For binary files (PNG, JPEG), use validated data
+                    contentToWrite = data;
+                }
+
+                // Check symlink safety before writing
+                if (!self.isPathSafeFromSymlinks(filePath)) {
+                    return res.status(400).json({ error: 'Invalid file path (symlink detected)' });
+                }
+
+                // Atomic write with overwrite protection
+                try {
+                    await self.writeFileAtomic(filePath, contentToWrite);
+                } catch (e) {
+                    if (e.message === 'File already exists') {
                         return res.status(409).json({ error: 'File already exists' });
                     }
-                    fs.writeFileSync(filePath, data);
-                    res.json({ success: true, url: '/uploads/' + safeName });
+                    throw e;
                 }
+
+                res.json({ success: true, url: '/uploads/' + safeName });
             } catch (e) {
                 self.log.error(`Upload error: ${e.message}`);
                 res.status(500).json({ error: 'Upload failed' });
@@ -906,9 +1295,20 @@ class FloorplanVisualizer extends utils.Adapter {
                     });
                 }
                 const sanitized = sanitizeConfig(req.body);
+
+                // Build allowlist from new config BEFORE saving
+                // This ensures we can rollback if allowlist building fails
+                const newAllowlist = self.buildAllowlistFromConfig(sanitized);
+
+                // Save config
                 await this.setStateAsync('config', { val: JSON.stringify(sanitized), ack: true });
-                // Reload config and rebuild allowlist
-                await self.loadConfigAndBuildAllowlist();
+
+                // Apply new allowlist atomically (only after successful save)
+                self.applyAllowlist(newAllowlist);
+
+                // Update currentConfig reference
+                self.currentConfig = sanitized;
+
                 res.json({ success: true });
             } catch (e) {
                 self.log.error(`Config POST error: ${e.message}`);
@@ -1098,6 +1498,259 @@ class FloorplanVisualizer extends utils.Adapter {
      * Build Express application for presentation interface (restricted access)
      * @returns {express.Application}
      */
+    /**
+     * Build public presentation config - returns only fields needed for presentation mode
+     * Minimizes exposure of internal/sensitive configuration data
+     * @param {Object} config - Full configuration object
+     * @returns {Object} Sanitized config for public presentation
+     */
+    buildPublicPresentationConfig(config) {
+        if (!config || typeof config !== 'object') {
+            return { floors: [] };
+        }
+
+        const publicConfig = {
+            // Only include fields actually used by presentation frontend
+            screenBg: typeof config.screenBg === 'string' ? config.screenBg : '#f7f9fc',
+            planBg: typeof config.planBg === 'string' ? config.planBg : '#2a2f36',
+            backdropRadius: Number.isInteger(config.backdropRadius) && config.backdropRadius >= 0 && config.backdropRadius <= 200 ? config.backdropRadius : 16,
+            scaleMode: ['height', 'width', 'none'].includes(config.scaleMode) ? config.scaleMode : 'height',
+            floorBar: config.floorBar && typeof config.floorBar === 'object' ? {
+                height: Number.isInteger(config.floorBar.height) && config.floorBar.height >= 1 && config.floorBar.height <= 500 ? config.floorBar.height : 40,
+                width: Number.isInteger(config.floorBar.width) && config.floorBar.width >= 1 && config.floorBar.width <= 2000 ? config.floorBar.width : 120,
+                gap: Number.isInteger(config.floorBar.gap) && config.floorBar.gap >= 0 && config.floorBar.gap <= 100 ? config.floorBar.gap : 8,
+                radius: Number.isInteger(config.floorBar.radius) && config.floorBar.radius >= 0 && config.floorBar.radius <= 200 ? config.floorBar.radius : 100,
+                orient: ['h', 'v'].includes(config.floorBar.orient) ? config.floorBar.orient : 'h',
+                position: ['top', 'bottom', 'left', 'right'].includes(config.floorBar.position) ? config.floorBar.position : 'top',
+                align: ['center', 'left', 'right'].includes(config.floorBar.align) ? config.floorBar.align : 'center',
+                textAlign: ['left', 'center', 'right'].includes(config.floorBar.textAlign) ? config.floorBar.textAlign : 'left',
+                iconPos: ['left', 'right'].includes(config.floorBar.iconPos) ? config.floorBar.iconPos : 'left',
+                icon: config.floorBar.icon && typeof config.floorBar.icon === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(config.floorBar.icon.kind) ? {
+                    kind: config.floorBar.icon.kind,
+                    value: typeof config.floorBar.icon.value === 'string' ? config.floorBar.icon.value : ''
+                } : null,
+                active: config.floorBar.active && typeof config.floorBar.active === 'object' ? {
+                    bg: typeof config.floorBar.active.bg === 'string' ? config.floorBar.active.bg : '#0cbaba',
+                    border: typeof config.floorBar.active.border === 'string' ? config.floorBar.active.border : '#0cbaba',
+                    font: config.floorBar.active.font && typeof config.floorBar.active.font === 'object' ? {
+                        family: typeof config.floorBar.active.font.family === 'string' ? config.floorBar.active.font.family : 'Roboto',
+                        weight: typeof config.floorBar.active.font.weight === 'string' ? config.floorBar.active.font.weight : '500',
+                        size: typeof config.floorBar.active.font.size === 'string' ? config.floorBar.active.font.size : '14px',
+                        color: typeof config.floorBar.active.font.color === 'string' ? config.floorBar.active.font.color : '#ffffff'
+                    } : { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' }
+                } : { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: config.floorBar.inactive && typeof config.floorBar.inactive === 'object' ? {
+                    bg: typeof config.floorBar.inactive.bg === 'string' ? config.floorBar.inactive.bg : '#2a2f36',
+                    border: typeof config.floorBar.inactive.border === 'string' ? config.floorBar.inactive.border : '#3a4048',
+                    font: config.floorBar.inactive.font && typeof config.floorBar.inactive.font === 'object' ? {
+                        family: typeof config.floorBar.inactive.font.family === 'string' ? config.floorBar.inactive.font.family : 'Roboto',
+                        weight: typeof config.floorBar.inactive.font.weight === 'string' ? config.floorBar.inactive.font.weight : '500',
+                        size: typeof config.floorBar.inactive.font.size === 'string' ? config.floorBar.inactive.font.size : '14px',
+                        color: typeof config.floorBar.inactive.font.color === 'string' ? config.floorBar.inactive.font.color : '#e8eaed'
+                    } : { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' }
+                } : { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            } : null,
+            layerBar: config.layerBar && typeof config.layerBar === 'object' ? {
+                height: Number.isInteger(config.layerBar.height) && config.layerBar.height >= 1 && config.layerBar.height <= 500 ? config.layerBar.height : 40,
+                width: Number.isInteger(config.layerBar.width) && config.layerBar.width >= 1 && config.layerBar.width <= 2000 ? config.layerBar.width : 120,
+                gap: Number.isInteger(config.layerBar.gap) && config.layerBar.gap >= 0 && config.layerBar.gap <= 100 ? config.layerBar.gap : 8,
+                radius: Number.isInteger(config.layerBar.radius) && config.layerBar.radius >= 0 && config.layerBar.radius <= 200 ? config.layerBar.radius : 100,
+                orient: ['h', 'v'].includes(config.layerBar.orient) ? config.layerBar.orient : 'h',
+                position: ['top', 'bottom', 'left', 'right'].includes(config.layerBar.position) ? config.layerBar.position : 'top',
+                align: ['center', 'left', 'right'].includes(config.layerBar.align) ? config.layerBar.align : 'center',
+                textAlign: ['left', 'center', 'right'].includes(config.layerBar.textAlign) ? config.layerBar.textAlign : 'left',
+                iconPos: ['left', 'right'].includes(config.layerBar.iconPos) ? config.layerBar.iconPos : 'left',
+                icon: config.layerBar.icon && typeof config.layerBar.icon === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(config.layerBar.icon.kind) ? {
+                    kind: config.layerBar.icon.kind,
+                    value: typeof config.layerBar.icon.value === 'string' ? config.layerBar.icon.value : ''
+                } : null,
+                active: config.layerBar.active && typeof config.layerBar.active === 'object' ? {
+                    bg: typeof config.layerBar.active.bg === 'string' ? config.layerBar.active.bg : '#0cbaba',
+                    border: typeof config.layerBar.active.border === 'string' ? config.layerBar.active.border : '#0cbaba',
+                    font: config.layerBar.active.font && typeof config.layerBar.active.font === 'object' ? {
+                        family: typeof config.layerBar.active.font.family === 'string' ? config.layerBar.active.font.family : 'Roboto',
+                        weight: typeof config.layerBar.active.font.weight === 'string' ? config.layerBar.active.font.weight : '500',
+                        size: typeof config.layerBar.active.font.size === 'string' ? config.layerBar.active.font.size : '14px',
+                        color: typeof config.layerBar.active.font.color === 'string' ? config.layerBar.active.font.color : '#ffffff'
+                    } : { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' }
+                } : { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: config.layerBar.inactive && typeof config.layerBar.inactive === 'object' ? {
+                    bg: typeof config.layerBar.inactive.bg === 'string' ? config.layerBar.inactive.bg : '#2a2f36',
+                    border: typeof config.layerBar.inactive.border === 'string' ? config.layerBar.inactive.border : '#3a4048',
+                    font: config.layerBar.inactive.font && typeof config.layerBar.inactive.font === 'object' ? {
+                        family: typeof config.layerBar.inactive.font.family === 'string' ? config.layerBar.inactive.font.family : 'Roboto',
+                        weight: typeof config.layerBar.inactive.font.weight === 'string' ? config.layerBar.inactive.font.weight : '500',
+                        size: typeof config.layerBar.inactive.font.size === 'string' ? config.layerBar.inactive.font.size : '14px',
+                        color: typeof config.layerBar.inactive.font.color === 'string' ? config.layerBar.inactive.font.color : '#e8eaed'
+                    } : { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' }
+                } : { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            } : null,
+            floors: []
+        };
+
+        // Process floors - only include presentation-relevant data
+        if (Array.isArray(config.floors)) {
+            for (const floor of config.floors) {
+                if (!floor || typeof floor !== 'object') continue;
+
+                const publicFloor = {
+                    id: typeof floor.id === 'string' ? floor.id : '',
+                    name: typeof floor.name === 'string' ? floor.name : 'Unnamed Floor',
+                    slug: typeof floor.slug === 'string' ? floor.slug : '',
+                    image: typeof floor.image === 'string' ? floor.image : '',
+                    icon: floor.icon && typeof floor.icon === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(floor.icon.kind) ? {
+                        kind: floor.icon.kind,
+                        value: typeof floor.icon.value === 'string' ? floor.icon.value : ''
+                    } : null,
+                    layers: [],
+                    guides: []
+                };
+
+                // Process layers
+                if (Array.isArray(floor.layers)) {
+                    for (const layer of floor.layers) {
+                        if (!layer || typeof layer !== 'object') continue;
+
+                        const publicLayer = {
+                            id: typeof layer.id === 'string' ? layer.id : '',
+                            name: typeof layer.name === 'string' ? layer.name : 'Unnamed Layer',
+                            icon: layer.icon && typeof layer.icon === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(layer.icon.kind) ? {
+                                kind: layer.icon.kind,
+                                value: typeof layer.icon.value === 'string' ? layer.icon.value : ''
+                            } : null,
+                            devices: []
+                        };
+
+                        // Process devices - include only presentation-relevant fields
+                        if (Array.isArray(layer.devices)) {
+                            for (const device of layer.devices) {
+                                if (!device || typeof device !== 'object') continue;
+
+                                const publicDevice = {
+                                    id: typeof device.id === 'string' ? device.id : '',
+                                    name: typeof device.name === 'string' ? device.name : '',
+                                    objType: ['switch', 'indicator', 'value'].includes(device.objType) ? device.objType : 'switch',
+                                    stateIds: Array.isArray(device.stateIds) ? device.stateIds.filter(id => typeof id === 'string') : [],
+                                    x: typeof device.x === 'number' && device.x >= 0 && device.x <= 100 ? device.x : 50,
+                                    y: typeof device.y === 'number' && device.y >= 0 && device.y <= 100 ? device.y : 50,
+                                    locked: typeof device.locked === 'boolean' ? device.locked : false,
+                                    icon: device.icon && typeof device.icon === 'object' ? {
+                                        size: typeof device.icon.size === 'number' ? device.icon.size : 48,
+                                        opacity: typeof device.icon.opacity === 'number' ? device.icon.opacity : 1,
+                                        bg: device.icon.bg && typeof device.icon.bg === 'object' ? {
+                                            on: typeof device.icon.bg.on === 'string' ? device.icon.bg.on : '#fff',
+                                            off: typeof device.icon.bg.off === 'string' ? device.icon.bg.off : '#fff',
+                                            min: typeof device.icon.bg.min === 'string' ? device.icon.bg.min : '#fff',
+                                            norm: typeof device.icon.bg.norm === 'string' ? device.icon.bg.norm : '#fff',
+                                            max: typeof device.icon.bg.max === 'string' ? device.icon.bg.max : '#fff'
+                                        } : { on: '#fff', off: '#fff', min: '#fff', norm: '#fff', max: '#fff' },
+                                        color: device.icon.color && typeof device.icon.color === 'object' ? {
+                                            on: typeof device.icon.color.on === 'string' ? device.icon.color.on : '#0cbaba',
+                                            off: typeof device.icon.color.off === 'string' ? device.icon.color.off : '#7f8c8d',
+                                            min: typeof device.icon.color.min === 'string' ? device.icon.color.min : '#e74c3c',
+                                            norm: typeof device.icon.color.norm === 'string' ? device.icon.color.norm : '#2ecc71',
+                                            max: typeof device.icon.color.max === 'string' ? device.icon.color.max : '#e74c3c'
+                                        } : { on: '#0cbaba', off: '#7f8c8d', min: '#e74c3c', norm: '#2ecc71', max: '#e74c3c' },
+                                        border: device.icon.border && typeof device.icon.border === 'object' ? {
+                                            on: typeof device.icon.border.on === 'string' ? device.icon.border.on : '#0cbaba',
+                                            off: typeof device.icon.border.off === 'string' ? device.icon.border.off : '#7f8c8d',
+                                            min: typeof device.icon.border.min === 'string' ? device.icon.border.min : '#e74c3c',
+                                            norm: typeof device.icon.border.norm === 'string' ? device.icon.border.norm : '#2ecc71',
+                                            max: typeof device.icon.border.max === 'string' ? device.icon.border.max : '#e74c3c'
+                                        } : { on: '#0cbaba', off: '#7f8c8d', min: '#e74c3c', norm: '#2ecc71', max: '#e74c3c' },
+                                        slots: device.icon.slots && typeof device.icon.slots === 'object' ? {
+                                            on: device.icon.slots.on && typeof device.icon.slots.on === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(device.icon.slots.on.kind) ? {
+                                                kind: device.icon.slots.on.kind,
+                                                value: typeof device.icon.slots.on.value === 'string' ? device.icon.slots.on.value : ''
+                                            } : { kind: 'emoji', value: '💡' },
+                                            off: device.icon.slots.off && typeof device.icon.slots.off === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(device.icon.slots.off.kind) ? {
+                                                kind: device.icon.slots.off.kind,
+                                                value: typeof device.icon.slots.off.value === 'string' ? device.icon.slots.off.value : ''
+                                            } : { kind: 'emoji', value: '🌑' },
+                                            min: device.icon.slots.min && typeof device.icon.slots.min === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(device.icon.slots.min.kind) ? {
+                                                kind: device.icon.slots.min.kind,
+                                                value: typeof device.icon.slots.min.value === 'string' ? device.icon.slots.min.value : ''
+                                            } : { kind: 'emoji', value: '⚠️' },
+                                            norm: device.icon.slots.norm && typeof device.icon.slots.norm === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(device.icon.slots.norm.kind) ? {
+                                                kind: device.icon.slots.norm.kind,
+                                                value: typeof device.icon.slots.norm.value === 'string' ? device.icon.slots.norm.value : ''
+                                            } : { kind: 'emoji', value: '🟢' },
+                                            max: device.icon.slots.max && typeof device.icon.slots.max === 'object' && ['emoji', 'mfd', 'url', 'file'].includes(device.icon.slots.max.kind) ? {
+                                                kind: device.icon.slots.max.kind,
+                                                value: typeof device.icon.slots.max.value === 'string' ? device.icon.slots.max.value : ''
+                                            } : { kind: 'emoji', value: '🔺' }
+                                        } : {
+                                            on: { kind: 'emoji', value: '💡' },
+                                            off: { kind: 'emoji', value: '🌑' },
+                                            min: { kind: 'emoji', value: '⚠️' },
+                                            norm: { kind: 'emoji', value: '🟢' },
+                                            max: { kind: 'emoji', value: '🔺' }
+                                        }
+                                    } : {
+                                        size: 48,
+                                        opacity: 1,
+                                        bg: { on: '#fff', off: '#fff', min: '#fff', norm: '#fff', max: '#fff' },
+                                        color: { on: '#0cbaba', off: '#7f8c8d', min: '#e74c3c', norm: '#2ecc71', max: '#e74c3c' },
+                                        border: { on: '#0cbaba', off: '#7f8c8d', min: '#e74c3c', norm: '#2ecc71', max: '#e74c3c' },
+                                        slots: {
+                                            on: { kind: 'emoji', value: '💡' },
+                                            off: { kind: 'emoji', value: '🌑' },
+                                            min: { kind: 'emoji', value: '⚠️' },
+                                            norm: { kind: 'emoji', value: '🟢' },
+                                            max: { kind: 'emoji', value: '🔺' }
+                                        }
+                                    },
+                                    valueFont: device.valueFont && typeof device.valueFont === 'object' ? {
+                                        family: typeof device.valueFont.family === 'string' ? device.valueFont.family : 'Arial',
+                                        weight: typeof device.valueFont.weight === 'string' ? device.valueFont.weight : '400',
+                                        size: typeof device.valueFont.size === 'string' ? device.valueFont.size : '12px',
+                                        color: typeof device.valueFont.color === 'string' ? device.valueFont.color : '#fff',
+                                        bgColor: typeof device.valueFont.bgColor === 'string' ? device.valueFont.bgColor : 'transparent',
+                                        position: ['bottom', 'top', 'right', 'left', 'overlay'].includes(device.valueFont.position) ? device.valueFont.position : 'overlay'
+                                    } : { family: 'Arial', weight: '400', size: '12px', color: '#fff', bgColor: 'transparent', position: 'overlay' },
+                                    nameFont: device.nameFont && typeof device.nameFont === 'object' ? {
+                                        family: typeof device.nameFont.family === 'string' ? device.nameFont.family : 'Arial',
+                                        weight: typeof device.nameFont.weight === 'string' ? device.nameFont.weight : '400',
+                                        size: typeof device.nameFont.size === 'string' ? device.nameFont.size : '12px',
+                                        color: typeof device.nameFont.color === 'string' ? device.nameFont.color : '#fff',
+                                        bgColor: typeof device.nameFont.bgColor === 'string' ? device.nameFont.bgColor : 'transparent',
+                                        position: ['bottom', 'top', 'right', 'left', 'overlay'].includes(device.nameFont.position) ? device.nameFont.position : 'bottom'
+                                    } : { family: 'Arial', weight: '400', size: '12px', color: '#fff', bgColor: 'transparent', position: 'bottom' },
+                                    showValue: typeof device.showValue === 'boolean' ? device.showValue : true,
+                                    showName: typeof device.showName === 'boolean' ? device.showName : true,
+                                    prefixes: Array.isArray(device.prefixes) ? device.prefixes.filter(p => typeof p === 'string') : [],
+                                    postfixes: Array.isArray(device.postfixes) ? device.postfixes.filter(p => typeof p === 'string') : [],
+                                    warnBelow: typeof device.warnBelow === 'number' ? device.warnBelow : null,
+                                    warnAbove: typeof device.warnAbove === 'number' ? device.warnAbove : null
+                                };
+
+                                publicLayer.devices.push(publicDevice);
+                            }
+                        }
+
+                        publicFloor.layers.push(publicLayer);
+                    }
+                }
+
+                // Process guides
+                if (Array.isArray(floor.guides)) {
+                    for (const guide of floor.guides) {
+                        if (!guide || typeof guide !== 'object') continue;
+                        publicFloor.guides.push({
+                            id: typeof guide.id === 'string' ? guide.id : '',
+                            type: ['h', 'v'].includes(guide.type) ? guide.type : 'h',
+                            position: typeof guide.position === 'number' && guide.position >= 0 && guide.position <= 100 ? guide.position : 50
+                        });
+                    }
+                }
+
+                publicConfig.floors.push(publicFloor);
+            }
+        }
+
+        return publicConfig;
+    }
+
     buildPresentationApp() {
         const app = express();
         const self = this;
@@ -1169,8 +1822,9 @@ class FloorplanVisualizer extends utils.Adapter {
             try {
                 const state = await this.getStateAsync('config');
                 const config = state && state.val ? JSON.parse(state.val) : { floors: [] };
-                // For presentation, we can return full config or sanitized version
-                res.json(config);
+                // Return minimized public config for presentation
+                const publicConfig = self.buildPublicPresentationConfig(config);
+                res.json(publicConfig);
             } catch (e) {
                 self.log.error(`Presentation Config GET error: ${e.message}`);
                 res.status(500).json({ floors: [] });
@@ -1238,26 +1892,30 @@ class FloorplanVisualizer extends utils.Adapter {
     onStateChange(id, state) {
         if (state && id === `${this.namespace}.config`) {
             this.log.debug('Config state changed');
-            this.loadConfigAndBuildAllowlist();
+            this.loadConfigAndBuildAllowlist().catch(e => {
+                this.log.error(`Failed to reload config and build allowlist: ${e.message}`);
+            });
         }
     }
 
     /**
-     * Cleanup on unload
+     * Cleanup on unload - idempotent
      * @param {Function} callback
      */
     async onUnload(callback) {
         try {
-            if (this.adminServer) {
-                await new Promise((resolve) => this.adminServer.close(resolve));
-            }
-            if (this.presentationServer) {
-                await new Promise((resolve) => this.presentationServer.close(resolve));
-            }
+            // Close servers in reverse order
+            await this.closeServer(this.presentationServer, 'presentation');
+            this.presentationServer = null;
+
+            await this.closeServer(this.adminServer, 'admin');
+            this.adminServer = null;
+
             this.log.info('Adapter stopped');
             callback();
         } catch (e) {
             this.log.error(`Unload error: ${e.message}`);
+            // Ensure callback is always called
             callback();
         }
     }

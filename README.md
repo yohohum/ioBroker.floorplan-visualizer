@@ -230,7 +230,7 @@ The adapter implements a comprehensive security model to protect your smart home
 - **Admin API (port 8083)**: Requires Bearer token authentication
   - Token is auto-generated on first start (32-byte hex)
   - Stored in adapter native configuration
-  - Must be included as `Authorization: Bearer <token>` header or `?token=<token>` query parameter
+  - Must be included as `Authorization: Bearer <token>` header
   - All admin endpoints protected: config read/write, state read/write, objects, icons, upload
  
 - **Presentation API (port 8084)**: Allowlist-based access control
