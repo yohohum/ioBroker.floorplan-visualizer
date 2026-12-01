@@ -12,6 +12,8 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const cookieParser = require('cookie-parser');
+const session = require('express-session');
 const { DOMParser } = require('xmldom');
 const { XMLSerializer } = require('xmldom');
 const { validateConfig, sanitizeConfig, getDefaultConfig } = require('./lib/configValidator');
@@ -103,6 +105,8 @@ class FloorplanVisualizer extends utils.Adapter {
         this.webPort = 8082;
         /** @type {string|null} */
         this.adminApiToken = null;
+        /** @type {string|null} */
+        this.sessionSecret = null;
         /** @type {Set<string>} */
         this.allowedPresentationStateIds = new Set();
         /** @type {Map<string, string>} */
@@ -136,6 +140,9 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // Generate or load admin API token
         await this.initAdminApiToken();
+
+        // Generate or load session secret for admin authentication
+        await this.initSessionSecret();
 
         // Load current config and build allowed state IDs for presentation
         await this.loadConfigAndBuildAllowlist();
@@ -255,6 +262,9 @@ class FloorplanVisualizer extends utils.Adapter {
     buildPresentationAllowlist(config) {
         this.allowedPresentationStateIds.clear();
         this.allowedPresentationStateTypes.clear();
+        // Track conflicts for duplicate state IDs
+        const stateIdConflicts = new Map();
+        
         if (!config || !Array.isArray(config.floors)) return;
 
         for (const floor of config.floors) {
@@ -268,13 +278,29 @@ class FloorplanVisualizer extends utils.Adapter {
                                 this.allowedPresentationStateIds.add(stateId);
                                 // Track device type for each state ID
                                 // Only 'switch' devices are controllable via Presentation
-                                this.allowedPresentationStateTypes.set(stateId, device.objType || 'switch');
+                                // Fail-closed: only explicitly 'switch' type is allowed for write access
+                                const deviceType = (device.objType === 'switch') ? 'switch' : 'other';
+                                this.allowedPresentationStateTypes.set(stateId, deviceType);
+                                
+                                // Track conflicts for duplicate state IDs
+                                if (!stateIdConflicts.has(stateId)) {
+                                    stateIdConflicts.set(stateId, new Set());
+                                }
+                                stateIdConflicts.get(stateId).add(deviceType);
                             }
                         }
                     }
                 }
             }
         }
+        
+        // Resolve conflicts: if a stateId has multiple device types, deny write access (fail-closed)
+        for (const [stateId, types] of stateIdConflicts) {
+            if (types.size > 1 || (types.size === 1 && !types.has('switch'))) {
+                this.allowedPresentationStateTypes.set(stateId, 'other');
+            }
+        }
+        
         this.log.debug(`Presentation allowlist contains ${this.allowedPresentationStateIds.size} state IDs`);
     }
 
@@ -285,6 +311,7 @@ class FloorplanVisualizer extends utils.Adapter {
      */
     buildAllowlistFromConfig(config) {
         const allowlist = new Map();
+        const stateIdConflicts = new Map();
         if (!config || !Array.isArray(config.floors)) return allowlist;
 
         for (const floor of config.floors) {
@@ -295,13 +322,29 @@ class FloorplanVisualizer extends utils.Adapter {
                     if (Array.isArray(device.stateIds)) {
                         for (const stateId of device.stateIds) {
                             if (stateId && typeof stateId === 'string') {
-                                allowlist.set(stateId, device.objType || 'switch');
+                                // Fail-closed: only explicitly 'switch' type is allowed for write access
+                                const deviceType = (device.objType === 'switch') ? 'switch' : 'other';
+                                allowlist.set(stateId, deviceType);
+                                
+                                // Track conflicts for duplicate state IDs
+                                if (!stateIdConflicts.has(stateId)) {
+                                    stateIdConflicts.set(stateId, new Set());
+                                }
+                                stateIdConflicts.get(stateId).add(deviceType);
                             }
                         }
                     }
                 }
             }
         }
+        
+        // Resolve conflicts: if a stateId has multiple device types, deny write access (fail-closed)
+        for (const [stateId, types] of stateIdConflicts) {
+            if (types.size > 1 || (types.size === 1 && !types.has('switch'))) {
+                allowlist.set(stateId, 'other');
+            }
+        }
+        
         return allowlist;
     }
 
@@ -345,20 +388,27 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Middleware to verify admin API token
+     * Middleware to verify admin API session
      * @param {express.Request} req
      * @param {express.Response} res
      * @param {Function} next
      */
     requireAdminAuth(req, res, next) {
+        // Check session authentication
+        if (req.session && req.session.authenticated && req.session.adminToken === this.adminApiToken) {
+            return next();
+        }
+
+        // Also support Bearer token for API clients
         const authHeader = req.headers.authorization;
         const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
-        if (!token || token !== this.adminApiToken) {
-            this.log.warn(`Unauthorized admin API access from ${req.ip}: ${req.method} ${req.path}`);
-            return res.status(401).json({ error: 'Unauthorized' });
+        if (token && token === this.adminApiToken) {
+            return next();
         }
-        next();
+
+        this.log.warn(`Unauthorized admin API access from ${req.ip}: ${req.method} ${req.path}`);
+        return res.status(401).json({ error: 'Unauthorized' });
     }
 
     /**
@@ -1100,6 +1150,28 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
+     * Generate or load session secret for admin authentication
+     */
+    async initSessionSecret() {
+        // Check if session secret exists in native config
+        if (this.config.sessionSecret && typeof this.config.sessionSecret === 'string' && this.config.sessionSecret.length >= 32) {
+            this.sessionSecret = this.config.sessionSecret;
+            this.log.debug('Using existing session secret');
+        } else {
+            // Generate new secure session secret
+            this.sessionSecret = crypto.randomBytes(32).toString('hex');
+            // Update native config with the new secret
+            const newConfig = { ...this.config, sessionSecret: this.sessionSecret };
+            await this.setForeignObjectAsync(`${this.namespace}`, {
+                ...(await this.getForeignObjectAsync(`${this.namespace}`)),
+                native: newConfig
+            });
+            this.config = newConfig;
+            this.log.info('Generated new session secret');
+        }
+    }
+
+    /**
      * Start HTTP server
      * @param {number} port
      * @param {'admin'|'presentation'} kind
@@ -1201,9 +1273,55 @@ class FloorplanVisualizer extends utils.Adapter {
         app.use(express.json({ limit: '10mb' }));
         app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
+        // Session middleware for admin authentication
+        app.use(cookieParser());
+        app.use(session({
+            secret: this.sessionSecret,
+            resave: false,
+            saveUninitialized: false,
+            cookie: {
+                httpOnly: true,
+                secure: false, // Set to true in production with HTTPS
+                sameSite: 'lax',
+                maxAge: 24 * 60 * 60 * 1000 // 24 hours
+            }
+        }));
+
         // Version endpoint (public)
         app.get('/api/version', (req, res) => {
             res.json({ version: this.version });
+        });
+
+        // Login endpoint
+        app.post('/api/login', express.json(), (req, res) => {
+            const { token } = req.body;
+            if (token && token === this.adminApiToken) {
+                req.session.authenticated = true;
+                req.session.adminToken = token;
+                res.json({ success: true });
+            } else {
+                res.status(401).json({ error: 'Invalid token' });
+            }
+        });
+
+        // Logout endpoint
+        app.post('/api/logout', (req, res) => {
+            req.session.destroy((err) => {
+                if (err) {
+                    return res.status(500).json({ error: 'Logout failed' });
+                }
+                res.clearCookie('connect.sid');
+                res.json({ success: true });
+            });
+        });
+
+        // Session check endpoint
+        app.get('/api/session', (req, res) => {
+            if (req.session.authenticated) {
+                res.json({ authenticated: true });
+            } else {
+                res.status(401).json({ authenticated: false });
+            }
         });
 
         // Admin auth required for all other endpoints
@@ -1235,21 +1353,6 @@ class FloorplanVisualizer extends utils.Adapter {
         app.get('/icons-mfd-png/:name', iconHandler);
 
         // Static file serving
-        // Serve editor.html with token injected
-        app.get('/editor.html', (req, res) => {
-            const editorHtmlPath = path.join(__dirname, 'www', 'editor.html');
-            fs.readFile(editorHtmlPath, 'utf8', (err, content) => {
-                if (err) {
-                    return res.status(500).send('Editor not found');
-                }
-                // Inject admin token into the page
-                const token = this.adminApiToken || '';
-                const injection = `<meta name="admin-api-token" content="${token}">`;
-                const injectedContent = content.replace('</head>', `${injection}</head>`);
-                res.setHeader('Content-Type', 'text/html; charset=utf-8');
-                res.send(injectedContent);
-            });
-        });
         app.use('/uploads', express.static(this.uploadDir, { maxAge: 0 }));
         app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
 

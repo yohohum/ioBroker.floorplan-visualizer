@@ -236,5 +236,9 @@ body{font-family:Roboto,'Segoe UI',sans-serif;background:#f7f9fc;color:#1a1c20;p
 <div class="mo" id="mfdModal"><div class="modal ml"><h2>MFD</h2>
 <div class="ots"><input id="mfdSearch" oninput="filterMfdPalette()"></div><div class="ip" id="mfdPalette"><div class="tl">Загрузка</div></div>
 <div class="ma"><span class="spacer"></span><button class="md-btn text" onclick="closeMfdModal()">Закрыть</button></div></div></div>
+<div class="mo" id="loginModal"><div class="modal"><h2>Авторизация</h2>
+<div class="md-field indent"><label>Административный токен</label><input type="password" id="loginToken" placeholder="Введите административный токен"></div>
+<div class="ma"><button class="md-btn filled" onclick="handleLogin(event)">Войти</button></div>
+</div></div>
 <script src="editor.js"></script>
 </body></html>

@@ -21,11 +21,23 @@ function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split('
 function gv(id){return $(id).value;}
 function sv(id,v){$(id).value=v;}
 
-// Admin API token from meta tag
-function getAdminToken(){var meta=document.querySelector('meta[name="admin-api-token"]');return meta?meta.content:'';}
+// Authenticated fetch wrapper for admin API (uses session cookies)
+function adminFetch(url,options){options=options||{};options.headers=options.headers||{};options.headers['Content-Type']='application/json';options.credentials='include';return fetch(url,options).then(function(r){if(!r.ok){return r.json().then(function(e){throw new Error(e.error||'HTTP '+r.status);});}return r.json();}).catch(function(e){showDebug('Ошибка API: '+e.message);throw e;});}
 
-// Authenticated fetch wrapper for admin API
-function adminFetch(url,options){options=options||{};options.headers=options.headers||{};options.headers['Content-Type']='application/json';var token=getAdminToken();if(token){options.headers['Authorization']='Bearer '+token;}return fetch(url,options).then(function(r){if(!r.ok){return r.json().then(function(e){throw new Error(e.error||'HTTP '+r.status);});}return r.json();}).catch(function(e){showDebug('Ошибка API: '+e.message);throw e;});}
+// Check if user is authenticated
+function checkAuth(){return adminFetch('/api/session').then(function(d){return d.authenticated;}).catch(function(){return false;});}
+
+// Login function
+function doLogin(token){return adminFetch('/api/login',{method:'POST',body:JSON.stringify({token:token})}).then(function(d){return d.success;}).catch(function(){return false;});}
+
+// Show login modal
+function showLoginModal(){$('loginModal').classList.add('active');}
+
+// Hide login modal
+function hideLoginModal(){$('loginModal').classList.remove('active');}
+
+// Handle login form submit
+function handleLogin(e){e.preventDefault();var token=gv('loginToken').trim();if(!token){showDebug('Введите токен');return;}showDebug('Авторизация...');doLogin(token).then(function(success){if(success){hideLoginModal();loadConfig();}else{showDebug('Неверный токен');}});}
 
 function ensureConfig(){
 if(!config||typeof config!=='object')config={};
@@ -53,7 +65,7 @@ function applyFont(el,f){el.style.fontFamily=f.family;el.style.fontWeight=f.weig
 function fillFont(el,cur){cur=cur||'Arial';el.innerHTML='';var found=false;FONTS.forEach(function(f){var o=document.createElement('option');o.value=f;o.textContent=f;if(f===cur){o.selected=true;found=true;}el.appendChild(o);});if(!found){var o=document.createElement('option');o.value=cur;o.textContent=cur;o.selected=true;el.appendChild(o);}}
 function fillWeight(el,cur){cur=String(cur||'400');if(cur==='normal')cur='400';if(cur==='bold')cur='700';el.innerHTML='';WEIGHTS.forEach(function(w){var o=document.createElement('option');o.value=w[0];o.textContent=w[1];if(w[0]===cur)o.selected=true;el.appendChild(o);});}
 function barDefaults(){return{height:40,width:120,gap:8,radius:100,orient:'h',position:'top',align:'center',textAlign:'left',icon:null,iconPos:'left',active:{bg:'#0cbaba',border:'#0cbaba',font:{family:'Roboto',weight:'500',size:'14px',color:'#ffffff'}},inactive:{bg:'#2a2f36',border:'#3a4048',font:{family:'Roboto',weight:'500',size:'14px',color:'#e8eaed'}}};}
-document.addEventListener('DOMContentLoaded',loadConfig);
+document.addEventListener('DOMContentLoaded',function(){checkAuth().then(function(auth){if(auth){loadConfig();}else{showLoginModal();}});});
 function loadConfig(){adminFetch('/api/config').then(function(d){config=d;ensureConfig();applyScreenBg();if(!currentFloorId&&config.floors[0])currentFloorId=config.floors[0].id;renderFloorWorkspace();}).catch(function(e){ensureConfig();renderFloorWorkspace();showDebug('Ошибка: '+e.message);});}
 function saveConfig(cb){adminFetch('/api/config',{method:'POST',body:JSON.stringify(config)}).then(function(){if(cb)cb();}).catch(function(){showDebug('Ошибка сохранения');});}
 // === ОСНОВНОЙ ФОН ЭКРАНА И РАДИУС ПОДЛОЖКИ ===
