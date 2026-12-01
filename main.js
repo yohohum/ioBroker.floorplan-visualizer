@@ -105,6 +105,8 @@ class FloorplanVisualizer extends utils.Adapter {
         this.adminApiToken = null;
         /** @type {Set<string>} */
         this.allowedPresentationStateIds = new Set();
+        /** @type {Map<string, string>} */
+        this.allowedPresentationStateTypes = new Map();
         /** @type {Object|null} */
         this.currentConfig = null;
         /** @type {Object|null} */
@@ -247,10 +249,12 @@ class FloorplanVisualizer extends utils.Adapter {
 
     /**
      * Build set of allowed state IDs from config for presentation mode
+     * Also tracks device type for each state ID
      * @param {Object} config
      */
     buildPresentationAllowlist(config) {
         this.allowedPresentationStateIds.clear();
+        this.allowedPresentationStateTypes.clear();
         if (!config || !Array.isArray(config.floors)) return;
 
         for (const floor of config.floors) {
@@ -262,6 +266,9 @@ class FloorplanVisualizer extends utils.Adapter {
                         for (const stateId of device.stateIds) {
                             if (stateId && typeof stateId === 'string') {
                                 this.allowedPresentationStateIds.add(stateId);
+                                // Track device type for each state ID
+                                // Only 'switch' devices are controllable via Presentation
+                                this.allowedPresentationStateTypes.set(stateId, device.objType || 'switch');
                             }
                         }
                     }
@@ -274,10 +281,10 @@ class FloorplanVisualizer extends utils.Adapter {
     /**
      * Build allowlist from a config object (without modifying current state)
      * @param {Object} config
-     * @returns {Set<string>}
+     * @returns {Map<string, string>} Map of stateId -> deviceType
      */
     buildAllowlistFromConfig(config) {
-        const allowlist = new Set();
+        const allowlist = new Map();
         if (!config || !Array.isArray(config.floors)) return allowlist;
 
         for (const floor of config.floors) {
@@ -288,7 +295,7 @@ class FloorplanVisualizer extends utils.Adapter {
                     if (Array.isArray(device.stateIds)) {
                         for (const stateId of device.stateIds) {
                             if (stateId && typeof stateId === 'string') {
-                                allowlist.add(stateId);
+                                allowlist.set(stateId, device.objType || 'switch');
                             }
                         }
                     }
@@ -300,10 +307,15 @@ class FloorplanVisualizer extends utils.Adapter {
 
     /**
      * Apply a new allowlist atomically
-     * @param {Set<string>} newAllowlist
+     * @param {Map<string, string>} newAllowlist
      */
     applyAllowlist(newAllowlist) {
-        this.allowedPresentationStateIds = newAllowlist;
+        this.allowedPresentationStateIds.clear();
+        this.allowedPresentationStateTypes.clear();
+        for (const [stateId, deviceType] of newAllowlist) {
+            this.allowedPresentationStateIds.add(stateId);
+            this.allowedPresentationStateTypes.set(stateId, deviceType);
+        }
         this.log.debug(`Presentation allowlist updated, contains ${this.allowedPresentationStateIds.size} state IDs`);
     }
 
@@ -314,6 +326,22 @@ class FloorplanVisualizer extends utils.Adapter {
      */
     isStateAllowedForPresentation(stateId) {
         return this.allowedPresentationStateIds.has(stateId);
+    }
+
+    /**
+     * Check if a state ID is allowed for WRITE access in presentation mode
+     * Only 'switch' device types are controllable
+     * @param {string} stateId
+     * @returns {boolean}
+     */
+    isStateWritableInPresentation(stateId) {
+        if (!this.allowedPresentationStateIds.has(stateId)) {
+            return false;
+        }
+        const deviceType = this.allowedPresentationStateTypes.get(stateId);
+        // Only 'switch' type devices are controllable in presentation mode
+        // 'indicator' and 'value' are read-only
+        return deviceType === 'switch';
     }
 
     /**
@@ -354,8 +382,15 @@ class FloorplanVisualizer extends utils.Adapter {
      */
     async safeSetState(stateId, val, checkAllowlist = false) {
         // Check allowlist if required (for presentation mode)
-        if (checkAllowlist && !this.isStateAllowedForPresentation(stateId)) {
-            return { success: false, error: 'State not controllable in presentation mode' };
+        if (checkAllowlist) {
+            if (!this.isStateAllowedForPresentation(stateId)) {
+                return { success: false, error: 'State not controllable in presentation mode' };
+            }
+            // Only 'switch' device types are writable in presentation mode
+            // 'indicator' and 'value' are read-only
+            if (!this.isStateWritableInPresentation(stateId)) {
+                return { success: false, error: 'State is read-only in presentation mode (only switch devices are controllable)' };
+            }
         }
 
         try {
@@ -1200,6 +1235,21 @@ class FloorplanVisualizer extends utils.Adapter {
         app.get('/icons-mfd-png/:name', iconHandler);
 
         // Static file serving
+        // Serve editor.html with token injected
+        app.get('/editor.html', (req, res) => {
+            const editorHtmlPath = path.join(__dirname, 'www', 'editor.html');
+            fs.readFile(editorHtmlPath, 'utf8', (err, content) => {
+                if (err) {
+                    return res.status(500).send('Editor not found');
+                }
+                // Inject admin token into the page
+                const token = this.adminApiToken || '';
+                const injection = `<meta name="admin-api-token" content="${token}">`;
+                const injectedContent = content.replace('</head>', `${injection}</head>`);
+                res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                res.send(injectedContent);
+            });
+        });
         app.use('/uploads', express.static(this.uploadDir, { maxAge: 0 }));
         app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
 
