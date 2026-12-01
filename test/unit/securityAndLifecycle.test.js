@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const assert = chai.assert;
 
 // Import the validator functions
-const { validateConfig, sanitizeConfig, getDefaultConfig } = require('../../lib/configValidator');
+const { validateConfig } = require('../../lib/configValidator');
 
 // Mock adapter for testing main.js functions
 class MockAdapter {
