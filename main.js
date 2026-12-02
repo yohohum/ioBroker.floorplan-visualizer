@@ -1140,18 +1140,35 @@ class FloorplanVisualizer extends utils.Adapter {
         if (this.config.adminApiToken && typeof this.config.adminApiToken === 'string' && this.config.adminApiToken.length >= 32) {
             this.adminApiToken = this.config.adminApiToken;
             this.log.debug('Using existing admin API token');
-        } else {
-            // Generate new secure token
-            this.adminApiToken = crypto.randomBytes(32).toString('hex');
-            // Update native config with the new token
-            const newConfig = { ...this.config, adminApiToken: this.adminApiToken };
-            await this.setForeignObjectAsync(`${this.namespace}`, {
-                ...(await this.getForeignObjectAsync(`${this.namespace}`)),
-                native: newConfig
-            });
-            this.config = newConfig;
-            this.log.info('Generated new admin API token');
+            return;
         }
+
+        // Fall back: check config state for adminApiToken
+        try {
+            const configState = await this.getStateAsync('config');
+            if (configState && configState.val) {
+                const parsedConfig = JSON.parse(configState.val);
+                if (parsedConfig.adminApiToken && typeof parsedConfig.adminApiToken === 'string' && parsedConfig.adminApiToken.length >= 32) {
+                    this.adminApiToken = parsedConfig.adminApiToken;
+                    this.config.adminApiToken = this.adminApiToken;
+                    this.log.debug('Using admin API token from config state');
+                    return;
+                }
+            }
+        } catch (e) {
+            this.log.debug(`Could not read admin API token from config state: ${e.message}`);
+        }
+
+        // Generate new secure token
+        this.adminApiToken = crypto.randomBytes(32).toString('hex');
+        // Update native config with the new token
+        const newConfig = { ...this.config, adminApiToken: this.adminApiToken };
+        await this.setForeignObjectAsync(`${this.namespace}`, {
+            ...(await this.getForeignObjectAsync(`${this.namespace}`)),
+            native: newConfig
+        });
+        this.config = newConfig;
+        this.log.info('Generated new admin API token');
     }
 
     /**

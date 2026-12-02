@@ -329,7 +329,9 @@ tests.integration(adapterDir, {
                     });
                     console.log(`Objects API response status: ${response.status}`);
                     assert.equal(response.status, 200, 'Objects API should respond with 200');
-                    assert.isArray(response.data, 'Objects API should return array');
+                    assert.isObject(response.data, 'Objects API should return object');
+                    assert.isArray(response.data.results, 'Objects API results should be array');
+                    assert.isNumber(response.data.total, 'Objects API should have total');
                 } catch (e) {
                     console.error(`Objects API request failed: ${e.message}`);
                     if (e.response) {
