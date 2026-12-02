@@ -73,12 +73,12 @@ tests.integration(adapterDir, {
                             config: 'json'
                         }
                     },
-                    native: {
-                        adminPort: 8083,
-                        presentationPort: 8084,
-                        bind: '0.0.0.0',
-                        adminApiToken: testToken
-                    }
+                native: {
+                    adminPort: 8083,
+                    presentationPort: 8084,
+                    bind: '::',
+                    adminApiToken: testToken
+                }
                 });
 
                 await harness.startAdapterAndWait();
@@ -192,23 +192,15 @@ tests.integration(adapterDir, {
             it('should reject unauthorized config GET', async function () {
                 const axios = require('axios');
                 const port = 8083;
-                try {
-                    await axios.get(`http://localhost:${port}/api/config`, { timeout: 5000 });
-                    throw new Error('Should have rejected unauthorized request');
-                } catch (e) {
-                    assert.isTrue(e.response?.status === 401, 'Should reject unauthorized config GET with 401');
-                }
+                const response = await axios.get(`http://localhost:${port}/api/config`, { timeout: 5000 }).catch(e => e.response);
+                assert.equal(response.status, 401, 'Should reject unauthorized config GET with 401');
             });
 
             it('should reject unauthorized config POST', async function () {
                 const axios = require('axios');
                 const port = 8083;
-                try {
-                    await axios.post(`http://localhost:${port}/api/config`, { floors: [] }, { timeout: 5000 });
-                    throw new Error('Should have rejected unauthorized request');
-                } catch (e) {
-                    assert.isTrue(e.response?.status === 401, 'Should reject unauthorized config POST with 401');
-                }
+                const response = await axios.post(`http://localhost:${port}/api/config`, { floors: [] }, { timeout: 5000 }).catch(e => e.response);
+                assert.equal(response.status, 401, 'Should reject unauthorized config POST with 401');
             });
 
             it('should have objects API with auth', async function () {
