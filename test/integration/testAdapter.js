@@ -140,10 +140,10 @@ tests.integration(adapterDir, {
                 const port = 8083;
                 
                 // Wait for server to be ready
-                const serverReady = await waitForServer(8083, 30000);
+                const serverReady = await waitForServer(port, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
                 
-                const response = await axios.get('http://127.0.0.1:8083/api/version', { timeout: 5000 });
+                const response = await axios.get(`http://127.0.0.1:${port}/api/version`, { timeout: 5000 });
                 assert.equal(response.status, 200, 'Version endpoint should return 200');
                 assert.exists(response.data.version, 'Version should be present');
             });
@@ -153,10 +153,10 @@ tests.integration(adapterDir, {
                 const axios = require('axios');
                 const presPort = 8084;
                 
-                const serverReady = await waitForServer(8084, 30000);
+                const serverReady = await waitForServer(presPort, 30000);
                 assert.isTrue(serverReady, 'Presentation server should be ready');
                 
-                const response = await axios.get(`http://127.0.0.1:${8084}/api/version`, { timeout: 5000 });
+                const response = await axios.get(`http://127.0.0.1:${presPort}/api/version`, { timeout: 5000 });
                 assert.equal(response.status, 200, 'Presentation version endpoint should return 200');
                 assert.exists(response.data.version, 'Version should be present');
             });
