@@ -73,12 +73,12 @@ tests.integration(adapterDir, {
                             config: 'json'
                         }
                     },
-                native: {
-                    adminPort: 8083,
-                    presentationPort: 8084,
-                    bind: '::',
-                    adminApiToken: testToken
-                }
+                    native: {
+                        adminPort: 8083,
+                        presentationPort: 8084,
+                        bind: '::',
+                        adminApiToken: testToken
+                    }
                 });
 
                 await harness.startAdapterAndWait();
