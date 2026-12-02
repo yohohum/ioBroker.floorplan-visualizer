@@ -409,6 +409,9 @@ class FloorplanVisualizer extends utils.Adapter {
             return next();
         }
 
+        // Debug logging for token mismatch
+        this.log.debug(`Token mismatch - received: ${token?.substring(0, 8)}..., expected: ${this.adminApiToken?.substring(0, 8)}...`);
+        
         this.log.warn(`Unauthorized admin API access from ${req.ip}: ${req.method} ${req.path}`);
         return res.status(401).json({ error: 'Unauthorized' });
     }
