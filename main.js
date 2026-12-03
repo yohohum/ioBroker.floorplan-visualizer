@@ -533,7 +533,7 @@ class FloorplanVisualizer extends utils.Adapter {
             return;
         }
 
-        // Migrate invalid config: sanitize + re-validate until valid or no changes
+        // Sanitize first to fix invalid fields, then validate once
         let parsed;
         try {
             parsed = JSON.parse(existing.val);
@@ -543,55 +543,28 @@ class FloorplanVisualizer extends utils.Adapter {
             return;
         }
 
-        // Idempotent migration: sanitize then validate, repeat if changes were made
-        let current = parsed;
-        let changed = true;
-        let iteration = 0;
-        const maxIterations = 10; // Prevent infinite loops
+        const sanitized = sanitizeConfig(parsed);
 
-        while (changed && iteration < maxIterations) {
-            changed = false;
-            iteration++;
-
-            // Validate current config
-            const validation = validateConfig(current);
-            if (validation.isValid()) {
-                this.currentConfig = current;
-                this.buildPresentationAllowlist(current);
-                return;
-            }
-
-            // Sanitize invalid fields
-            const sanitized = sanitizeConfig(current);
-
-            // Check if sanitization changed anything
-            const sanitizedJson = JSON.stringify(sanitized);
-            const currentJson = JSON.stringify(current);
-            if (sanitizedJson !== currentJson) {
-                changed = true;
-                current = sanitized;
-            } else {
-                // Sanitizer made no changes but config is still invalid
-                // Log specific validation errors and save sanitized version anyway
-                this.log.warn(`Config validation errors after sanitization: ${validation.errors.map(e => `${e.path}: ${e.message}`).join('; ')}`);
-                await this.setStateAsync('config', { val: JSON.stringify(sanitized), ack: true });
-                this.currentConfig = sanitized;
-                this.buildPresentationAllowlist(sanitized);
-                return;
-            }
+        // Validate the sanitized config
+        const validation = validateConfig(sanitized);
+        if (!validation.isValid()) {
+            const errorMsg = validation.errors.map(e => `${e.path}: ${e.message}`).join('; ');
+            this.log.error(`Configuration migration failed: ${errorMsg}`);
+            throw new Error(`Config migration failed: ${errorMsg}`);
         }
 
-        if (iteration >= maxIterations) {
-            this.log.warn('Config sanitization reached max iterations, saving last sanitized version');
-            await this.setStateAsync('config', { val: JSON.stringify(current), ack: true });
-            this.currentConfig = current;
-            this.buildPresentationAllowlist(current);
-            return;
+        // Check if sanitization changed anything
+        const sanitizedJson = JSON.stringify(sanitized);
+        const parsedJson = JSON.stringify(parsed);
+
+        if (sanitizedJson !== parsedJson) {
+            // Config was changed by sanitization - persist the migrated config
+            await this.setStateAsync('config', { val: JSON.stringify(sanitized), ack: true });
+            this.log.info('Configuration migrated and saved successfully');
         }
 
-        // Save the sanitized config
-        await this.setStateAsync('config', { val: JSON.stringify(current), ack: true });
-        this.log.info('Configuration migrated and saved successfully');
+        this.currentConfig = sanitized;
+        this.buildPresentationAllowlist(sanitized);
     }
 
     /**

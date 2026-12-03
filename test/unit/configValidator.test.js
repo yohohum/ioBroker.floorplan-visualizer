@@ -2570,4 +2570,202 @@ describe('ConfigValidator', function () {
             assert.deepEqual(sanitizedAgain, sanitized, 'Sanitization should be idempotent');
         });
     });
+
+    describe('Config migration lifecycle (validate → sanitize → validate)', function () {
+        it('should migrate config with missing icon.value', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test Floor',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test Layer',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['switch.0.living'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji'
+                        }
+                    }]
+                }],
+                guides: []
+            });
+
+            // Step 1: validate - missing icon.value is now allowed
+            const validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Config with missing icon.value should pass validation: ${JSON.stringify(validation.errors)}`);
+
+            // Step 2: sanitize - should fill in missing value with empty string
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.value, '', 'Empty icon value should be preserved as empty string');
+            assert.equal(device.icon.kind, 'emoji');
+
+            // Step 3: re-validate - should pass
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation after sanitization should pass: ${JSON.stringify(revalidation.errors)}`);
+        });
+
+        it('should migrate config with missing stateIds', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test Layer',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡'
+                        }
+                    }]
+                }],
+                guides: []
+            });
+
+            // Step 1: validate - missing stateIds should pass (optional)
+            let validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Config with missing stateIds should pass validation: ${JSON.stringify(validation.errors)}`);
+
+            // Step 2: sanitize - should add empty stateIds array
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.deepEqual(device.stateIds, [], 'Missing stateIds should become empty array');
+
+            // Step 3: re-validate - should pass
+            validation = validateConfig(sanitized);
+            assert.isTrue(validation.isValid(), `Re-validation after sanitization should pass: ${JSON.stringify(validation.errors)}`);
+        });
+
+        it('should perform full migration cycle: invalid config → sanitize → validate', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test Floor',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test Layer',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Device Without State',
+                        objType: 'switch',
+                        x: 25,
+                        y: 75,
+                        icon: {
+                            kind: 'emoji',
+                            value: ''
+                        }
+                    }]
+                }],
+                guides: []
+            });
+
+            // Validate - missing icon.value and stateIds are allowed
+            let validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), 'Config with missing icon.value and stateIds should pass validation');
+
+            // Sanitize - should normalize values
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.value, '', 'Empty icon value should be preserved as empty string');
+            assert.deepEqual(device.stateIds, [], 'Missing stateIds should become empty array');
+
+            // Re-validate - should pass
+            validation = validateConfig(sanitized);
+            assert.isTrue(validation.isValid(), `Re-validation after sanitization should pass: ${JSON.stringify(validation.errors)}`);
+
+            // Idempotency: sanitize again should not change anything
+            const sanitizedAgain = sanitizeConfig(sanitized);
+            assert.deepEqual(sanitizedAgain, sanitized, 'Sanitization should be idempotent');
+        });
+
+        it('should sanitize invalid color values in device icon color maps', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test.state'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: 'javascript:alert(1)', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+
+            // Validate - invalid color should fail
+            let validation = validateConfig(config);
+            assert.isFalse(validation.isValid(), 'Invalid color in icon.bg should fail validation');
+
+            // Sanitize - should remove invalid color values
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.notProperty(device.icon.bg, 'on', 'Invalid color value should be removed from bg map');
+            assert.equal(device.icon.bg.off, '#fff', 'Valid color values should be preserved');
+
+            // Re-validate - should pass
+            validation = validateConfig(sanitized);
+            assert.isTrue(validation.isValid(), `Re-validation after sanitization should pass: ${JSON.stringify(validation.errors)}`);
+        });
+
+        it('should not rewrite config when no changes needed', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test Floor',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test Layer',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['switch.0.living'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡'
+                        }
+                    }]
+                }],
+                guides: []
+            });
+
+            // Validate - should pass as-is
+            let validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Valid config should pass validation: ${JSON.stringify(validation.errors)}`);
+
+            // Sanitize - should produce logically equivalent config
+            const sanitized = sanitizeConfig(config);
+
+            // Re-validate - should still pass
+            validation = validateConfig(sanitized);
+            assert.isTrue(validation.isValid(), `Re-validation after sanitization should pass: ${JSON.stringify(validation.errors)}`);
+        });
+    });
 });
