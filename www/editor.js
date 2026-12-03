@@ -317,7 +317,7 @@ h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',-1)">�
 h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',1)">↓</button>';
 h+='<button class="act" onclick="event.stopPropagation();removeFloor('+i+',event)">×</button>';
 h+='</div>';}
-h+='<button class="md-btn filled small" onclick="addFloor()">+ Этаж</button><span class="spacer"></span>'+(currentFloorId?'<button class="md-btn tonal small" onclick="openPreview(\''+currentFloorId+'\')">👁 Просмотр</button>':'');c.innerHTML=h;}
+h+='<button class="md-btn filled small" onclick="addFloor()">+ Этаж</button><span class="spacer"></span>'+(currentFloorId?'<button class="md-btn tonal small" onclick="openPreview(\''+jsHtmlSafe(currentFloorId)+'\')">👁 Просмотр</button>':'');c.innerHTML=h;}
 // === РЕДАКТИРОВАНИЕ ЭТАЖА ===
 function openFloorEditModal(fIdx){
 editingFloorIdx=fIdx;
@@ -393,14 +393,14 @@ return;
 var ls=layerBarSettings();
 var ta=ls.textAlign||'left';
 var chips='';floor.layers.forEach(function(l,i){
-chips+='<div class="lc'+(l.id===currentLayerId?' active':'')+'" onclick="selectLayer(\''+l.id+'\')" style="text-align:'+ta+'">';
+chips+='<div class="lc'+(l.id===currentLayerId?' active':'')+'" onclick="selectLayer(\''+jsHtmlSafe(l.id)+'\')" style="text-align:'+ta+'">';
 chips+='<span class="btn-ic">'+iconHtml(l.icon,'14px')+'</span>';
 chips+='<span class="btn-label" style="text-align:'+ta+'">'+esc(l.name)+'</span>';
 chips+='<button class="act" onclick="event.stopPropagation();renameLayer('+fIdx+','+i+')" title="Переименовать">✏️</button>';
 chips+='<button class="act" onclick="event.stopPropagation();openLayerIconModal('+fIdx+','+i+')" title="Иконка">🖼️</button>';
 chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',-1)">↑</button>';
 chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',1)">↓</button>';
-chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+l.id+'\',event)">×</button>';
+chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+jsHtmlSafe(l.id)+'\',event)">×</button>';
 chips+='</div>';});
 var imgUrl=safeUrl(floor.image);
 var h='<div class="ftb"><strong>Слои:</strong><div class="ls">'+chips+'<button class="md-btn tonal small" onclick="addLayer('+fIdx+')">+ Слой</button></div><span class="spacer"></span><button class="md-btn filled small" onclick="openAddDeviceModal('+fIdx+')">+ Объект</button></div>';
@@ -421,14 +421,14 @@ var ls=layerBarSettings();
 var ta=ls.textAlign||'left';
 var chips='';
 floor.layers.forEach(function(l,i){
-chips+='<div class="lc'+(l.id===currentLayerId?' active':'')+'" onclick="selectLayer(\''+l.id+'\')" style="text-align:'+ta+'">';
+chips+='<div class="lc'+(l.id===currentLayerId?' active':'')+'" onclick="selectLayer(\''+jsHtmlSafe(l.id)+'\')" style="text-align:'+ta+'">';
 chips+='<span class="btn-ic">'+iconHtml(l.icon,'14px')+'</span>';
 chips+='<span class="btn-label" style="text-align:'+ta+'">'+esc(l.name)+'</span>';
 chips+='<button class="act" onclick="event.stopPropagation();renameLayer('+fIdx+','+i+')" title="Переименовать">✏️</button>';
 chips+='<button class="act" onclick="event.stopPropagation();openLayerIconModal('+fIdx+','+i+')" title="Иконка">🖼️</button>';
 chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',-1)">↑</button>';
 chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',1)">↓</button>';
-chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+l.id+'\',event)">×</button>';
+chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+jsHtmlSafe(l.id)+'\',event)">×</button>';
 chips+='</div>';});
 lsEl.innerHTML=chips;
 }
@@ -700,7 +700,7 @@ $('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!
 $('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){adminFetch('/api/upload',{method:'POST',body:JSON.stringify({filename:'baricon_'+Date.now()+'.png',base64Data:e.target.result})}).then(function(d){if(d.success){barIcon={kind:'url',value:d.url};updateBarIconPreview();}});};r.readAsDataURL(f);this.value='';});
 function buildIoBrokerTree(o){var r={children:{},leaf:null};o.forEach(function(obj){var p=obj.id.split('.');var n=r;for(var i=0;i<p.length;i++){var k=p[i];if(!n.children[k])n.children[k]={children:{},leaf:null};n=n.children[k];if(i===p.length-1)n.leaf=obj;}});return r;}
 function countLeaves(n){var c=n.leaf?1:0;for(var k in n.children)c+=countLeaves(n.children[k]);return c;}
-function nodeMeta(o){if(!o)return'';var a=[o.room,o.func].filter(Boolean);return a.length?' ('+a.join(', ')+')':'';}
+function nodeMeta(o){if(!o)return'';var a=[esc(o.room),esc(o.func)].filter(Boolean);return a.length?' ('+a.join(', ')+')':'';}
 function matchesLeaf(o,f){if(!f)return true;var fl=f.toLowerCase();return o.id.toLowerCase().indexOf(fl)!==-1||(o.name&&String(o.name).toLowerCase().indexOf(fl)!==-1);}
 function computeAutoExpand(n,p,f,set){var any=false;for(var k in n.children){var c=n.children[k];var cp=p?p+'.'+k:k;var self=c.leaf&&matchesLeaf(c.leaf,f);var d=computeAutoExpand(c,cp,f,set);if(self||d){set.add(p);any=true;}}return any;}
 function buildTreeHtml(n,p,depth,set,cur){var h='';var ks=Object.keys(n.children).sort();for(var i=0;i<ks.length;i++){var k=ks[i];var c=n.children[k];var cp=p?p+'.'+k:k;var br=Object.keys(c.children).length>0;

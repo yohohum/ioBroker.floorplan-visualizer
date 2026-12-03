@@ -450,6 +450,95 @@ describe('ConfigValidator', function () {
             assert.isFalse(result.isValid());
             assert.isTrue(result.errors.some(e => e.path.includes('.orient')));
         });
+
+        it('should reject invalid bar bg color', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: 'javascript:alert(1)', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.bg') && e.message.includes('color')));
+        });
+
+        it('should reject invalid bar border color', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: '#0cbaba', border: 'onerror=alert(1)', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.border') && e.message.includes('color')));
+        });
+
+        it('should accept valid hex colors in bar style', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject invalid font color', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        valueFont: { family: 'Arial', weight: '400', size: '12px', color: '<script>alert(1)</script>', bgColor: 'transparent', position: 'overlay' },
+                        nameFont: { family: 'Arial', weight: '400', size: '12px', color: '#fff', bgColor: 'transparent', position: 'bottom' },
+                        showValue: true,
+                        showName: true,
+                        prefixes: [],
+                        postfixes: []
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.color') && e.message.includes('color')));
+        });
     });
 
     describe('sanitizeConfig', function () {
@@ -600,6 +689,207 @@ describe('ConfigValidator', function () {
             });
             const result = sanitizeConfig(config);
             assert.equal(result.floors[0].guides[0].position, 50);
+        });
+
+        it('should preserve full device icon after sanitizeConfig cycle (emoji)', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 64,
+                            opacity: 0.8,
+                            bg: { on: '#ff0000', off: '#00ff00' },
+                            color: { on: '#ffffff', off: '#000000' },
+                            border: { on: '#0000ff', off: '#ffff00' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            const device = result.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'emoji');
+            assert.equal(device.icon.value, '💡');
+            assert.equal(device.icon.size, 64);
+            assert.equal(device.icon.opacity, 0.8);
+            assert.deepEqual(device.icon.bg, { on: '#ff0000', off: '#00ff00' });
+            assert.deepEqual(device.icon.color, { on: '#ffffff', off: '#000000' });
+            assert.deepEqual(device.icon.border, { on: '#0000ff', off: '#ffff00' });
+            assert.deepEqual(device.icon.slots, { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } });
+        });
+
+        it('should preserve full device icon after sanitizeConfig cycle (mfd)', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'mfd',
+                            value: 'light',
+                            size: 32,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#0cbaba', off: '#7f8c8d' },
+                            border: { on: '#0cbaba', off: '#7f8c8d' },
+                            slots: { on: { kind: 'mfd', value: 'bulb' }, off: { kind: 'mfd', value: 'bulb-off' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            const device = result.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'mfd');
+            assert.equal(device.icon.value, 'light');
+            assert.equal(device.icon.size, 32);
+            assert.equal(device.icon.opacity, 1);
+            assert.deepEqual(device.icon.slots, { on: { kind: 'mfd', value: 'bulb' }, off: { kind: 'mfd', value: 'bulb-off' } });
+        });
+
+        it('should preserve full device icon after sanitizeConfig cycle (url)', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'url',
+                            value: '/uploads/custom.png',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: '/uploads/on.png' }, off: { kind: 'url', value: '/uploads/off.png' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            const device = result.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'url');
+            assert.equal(device.icon.value, '/uploads/custom.png');
+            assert.equal(device.icon.size, 48);
+            assert.equal(device.icon.opacity, 1);
+            assert.deepEqual(device.icon.slots, { on: { kind: 'url', value: '/uploads/on.png' }, off: { kind: 'url', value: '/uploads/off.png' } });
+        });
+
+        it('should sanitize malicious device icon slots to empty values', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: 'javascript:alert(1)', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: 'data:text/html,<script>alert(1)</script>' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            const device = result.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.bg.on, undefined);
+            assert.equal(device.icon.slots.on.value, '');
+        });
+
+        it('should validate then sanitize then validate full cycle with complex device icon', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'mfd',
+                            value: 'light',
+                            size: 48,
+                            opacity: 0.5,
+                            bg: { on: '#ff0000', off: '#00ff00', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' },
+                            color: { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' },
+                            border: { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            // Step 1: validate
+            const validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Initial validation failed: ${JSON.stringify(validation.errors)}`);
+            // Step 2: sanitize
+            const sanitized = sanitizeConfig(config);
+            // Step 3: validate again
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation after sanitize failed: ${JSON.stringify(revalidation.errors)}`);
+            // Step 4: verify all fields preserved
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'mfd');
+            assert.equal(device.icon.value, 'light');
+            assert.equal(device.icon.size, 48);
+            assert.equal(device.icon.opacity, 0.5);
+            assert.deepEqual(device.icon.bg, { on: '#ff0000', off: '#00ff00', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' });
+            assert.deepEqual(device.icon.color, { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' });
+            assert.deepEqual(device.icon.border, { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' });
+            assert.deepEqual(device.icon.slots, { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } });
         });
     });
 
