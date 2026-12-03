@@ -1,5 +1,18 @@
 # Changelog
 
+## 16.0.0 (2026-12-03)
+### Security
+- **CSS named colors**: Added missing `navy` color, removed non-standard names (`mint`, `cream`, `peach`, `lightturquoise`), aligned with standard CSS Color Module keywords
+- **Server/client color validation parity**: Server-side `isValidCssColor()` and client-side implementations now share identical named color sets and validation logic
+- **Device icon color map type validation**: Rejects numbers, arrays, booleans, and nested objects in `bg`/`color`/`border` maps; only valid `VALID_DEVICE_ICON_KEYS` (`on`, `off`, `min`, `norm`, `max`) are accepted
+- **Defense-in-depth**: `sanitizeConfig()` now validates `screenBg`/`planBg` with `isValidCssColor()` before passing them to the presentation API
+
+### Fixed
+- Server and client CSS color validation now accept identical values
+- `navy` accepted as valid CSS named color (was previously rejected)
+- `rebeccapurple`, `aliceblue`, `darkslategray` and all other standard CSS named colors accepted
+- Non-standard names (`mint`, `cream`, `peach`, `lightturquoise`) correctly rejected
+
 ## 15.3.0 (2026-11-27)
 ### Changed
 - **BREAKING**: Complete rewrite following ioBroker Adapter Development Skill

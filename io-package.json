@@ -1,8 +1,21 @@
 {
   "common": {
     "name": "floorplan-visualizer",
-    "version": "15.3.0",
+    "version": "16.0.0",
     "news": {
+      "16.0.0": {
+        "en": "Security: Tightened CSS named colors validation (added navy, removed non-standard names), unified client/server color validation, strict color map type validation for device icons",
+        "de": "Sicherheit: Eingeschränkte Validierung CSS-benannter Farben (navy hinzugefügt, nicht-standardnamen entfernt), einheitliche clientseitige und serverseitige Farbvalidierung, strikte Farbkarten-Typvalidierung für Geräte-Icons",
+        "ru": "Безопасность: Ужесточена проверка именованных CSS-цветов (добавлен navy, удалены нестандартные названия), унифицирована клиентская и серверная валидация цветов, строгая валидация типов цветовых карт для иконок устройств",
+        "pt": "Segurança: Validação apertada de cores nomeadas CSS (adicionado navy, removidos nomes não padrão), validação unificada cliente/servidor de cores, validação rígida de tipo de mapa de cores para ícones de dispositivos",
+        "nl": "Beveiliging: Aangescherpte validatie van CSS genoemde kleuren (navy toegevoegd, niet-standaardnamen verwijderd), geünifieerde client/server kleurvalidatie, strikte kleurenkaart-typevalidatie voor apparaatpictogrammen",
+        "fr": "Sécurité: Validation renforcée des couleurs nommées CSS (ajout de navy, suppression des noms non standard), validation unifiée client/serveur des couleurs, validation stricte du type de carte de couleurs pour les icônes d'appareils",
+        "it": "Sicurezza: Validazione irrigidita dei colori denominati CSS (aggiunto navy, rimossi nomi non standard), validazione unificata client/server dei colori, validazione rigorosa del tipo di mappa colori per icone di dispositivi",
+        "es": "Seguridad: Validación endurecida de colores nombrados CSS (agregado navy, eliminados nombres no estándar), validación unificada cliente/servidor de colores, validación estricta del tipo de mapa de colores para iconos de dispositivos",
+        "pl": "Bezpieczeństwo: Zaostrzona walidacja nazwanych kolorów CSS (dodano navy, usunięto niestandardowe nazwy), zunifikowana walidacja kolorów klienta/serwera, ścisła walidacja typu mapy kolorów dla ikon urządzeń",
+        "uk": "Безпека: Усилена перевірка іменованих CSS-колір (додано navy, видалено нестандартні назви), єдине клієнтське і серверне валідування кольорів, суворе валідування типу мапи кольорів для іконок пристроїв",
+        "zh-cn": "安全性: 严格化 CSS 命名颜色验证（添加了 navy，移除了非标准名称），统一客户端/服务器颜色验证，设备图标颜色映射类型严格验证"
+      },
       "15.3.0": {
         "en": "Security: Admin API authentication, separated admin/presentation API, allowlisted state access, CORS restrictions, upload protection",
         "de": "Sicherheit: Admin-API-Authentifizierung, getrennte Admin/Präsentations-API, erlaubte State-IDs, CORS-Einschränkungen, Upload-Schutz",

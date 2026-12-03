@@ -11,7 +11,7 @@ describe('Configuration validation', function () {
     const ioPackage = require('../../io-package.json');
 
     it('should have correct version in io-package.json', function () {
-        assert.equal(ioPackage.common.version, '15.3.0');
+        assert.equal(ioPackage.common.version, '16.0.0');
     });
 
     it('should have correct name in io-package.json', function () {
@@ -57,7 +57,7 @@ describe('package.json validation', function () {
     const pkg = require('../../package.json');
 
     it('should have correct version', function () {
-        assert.equal(pkg.version, '15.3.0');
+        assert.equal(pkg.version, '16.0.0');
     });
 
     it('should have correct name', function () {
