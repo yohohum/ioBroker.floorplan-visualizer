@@ -41,6 +41,16 @@ var urlParams=new URLSearchParams(location.search);var requestedFloorId=urlParam
 var DEF_VF={family:'Arial',weight:'400',size:'12px',color:'#fff',bgColor:'transparent',position:'overlay'};
 var DEF_NF={family:'Arial',weight:'400',size:'12px',color:'#fff',bgColor:'transparent',position:'bottom'};
 function esc(s){return(s==null)?'':String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#039;');}
+function isValidCssColor(value){
+if(typeof value!=='string'||value.length===0||value.length>64)return false;
+if(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/i.test(value))return true;
+if(/^[a-z-]+$/i.test(value))return true;
+const m=value.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(0(?:\.\d+)?|[01](?:\.\d+)?|\.\d+))?\s*\)$/i);
+if(m){const r=parseInt(m[1],10),g=parseInt(m[2],10),b=parseInt(m[3],10);if(r<0||r>255||g<0||g>255||b<0||b>255)return false;if(m[4]!==undefined){const a=parseFloat(m[4]);if(a<0||a>1)return false;}return true;}
+const h=value.match(/^hsla?\(\s*(\d{1,3})\s*,\s*(\d{1,3})%\s*,\s*(\d{1,3})%\s*(?:,\s*(0(?:\.\d+)?|[01](?:\.\d+)?|\.\d+))?\s*\)$/i);
+if(h){const hh=parseInt(h[1],10),s=parseInt(h[2],10),l=parseInt(h[3],10);if(hh<0||hh>360||s<0||s>100||l<0||l>100)return false;if(h[4]!==undefined){const a=parseFloat(h[4]);if(a<0||a>1)return false;}return true;}
+return false;}
+function safeColor(value,def){return typeof value==='string'&&isValidCssColor(value)?value:def;}
 function coordDef(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v:50;}
 function safeUrl(value){if(typeof value!=='string')return'';if(/^\/uploads\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/icons-mfd-png\/[A-Za-z0-9._-]+\.png$/i.test(value))return value;return'';}
 function safeMfdName(value){if(typeof value!=='string')return'';if(/^[A-Za-z0-9._-]+$/.test(value))return value;return'';}
@@ -50,7 +60,7 @@ function defColor(k){return{on:'#0cbaba',off:'#7f8c8d',min:'#e74c3c',norm:'#2ecc
 function getStateKey(dev,v){if(isValue(dev.objType)){var n=parseFloat(v);if(!isNaN(n)){if(dev.warnBelow!==''&&dev.warnBelow!=null&&n<+dev.warnBelow)return'min';if(dev.warnAbove!==''&&dev.warnAbove!=null&&n>+dev.warnAbove)return'max';}return'norm';}return v?'on':'off';}
 function defaultIcon(t){var keys=isValue(t)?['min','norm','max']:['on','off'];var bg={},co={},bd={};keys.forEach(function(k){bg[k]='#fff';co[k]=defColor(k);bd[k]=defColor(k);});return{size:48,opacity:1,bg:bg,color:co,border:bd,slots:isValue(t)?{min:{kind:'emoji',value:'⚠️'},norm:{kind:'emoji',value:'🟢'},max:{kind:'emoji',value:'🔺'}}:{on:{kind:'emoji',value:'💡'},off:{kind:'emoji',value:'🌑'}}};}
 function applyFont(el,f){el.style.fontFamily=f.family;el.style.fontWeight=f.weight;el.style.fontSize=f.size;el.style.color=f.color;if(f.bgColor&&f.bgColor!=='transparent')el.style.backgroundColor=f.bgColor;}
-function slotHtml(slot,color){if(!slot)return'<span class="mi">•</span>';if(slot.kind==='emoji')return'<span class="mi">'+esc(slot.value)+'</span>';var u='';if(slot.kind==='mfd'){var n=safeMfdName(slot.value);if(!n)return'<span class="mi">•</span>';u=('/icons-mfd-png/'+n+'.png');}else{u=safeUrl(slot.value);if(!u)return'<span class="mi">•</span>';}return'<span class="im" style="width:100%;height:100%;background-color:'+color+';-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
+function slotHtml(slot,color){if(!slot)return'<span class="mi">•</span>';if(slot.kind==='emoji')return'<span class="mi">'+esc(slot.value)+'</span>';var u='';if(slot.kind==='mfd'){var n=safeMfdName(slot.value);if(!n)return'<span class="mi">•</span>';u=('/icons-mfd-png/'+n+'.png');}else{u=safeUrl(slot.value);if(!u)return'<span class="mi">•</span>';}return'<span class="im" style="width:100%;height:100%;background-color:'+safeColor(color,'#fff')+';-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 function barDefaults(){return{height:40,width:120,gap:8,radius:100,orient:'h',position:'top',align:'center',textAlign:'left',icon:null,iconPos:'left',active:{bg:'#0cbaba',border:'#0cbaba',font:{family:'Roboto',weight:'500',size:'14px',color:'#ffffff'}},inactive:{bg:'#2a2f36',border:'#3a4048',font:{family:'Roboto',weight:'500',size:'14px',color:'#e8eaed'}}};}
 function styleBar(el,s){
 el.style.flexDirection=s.orient==='v'?'column':'row';

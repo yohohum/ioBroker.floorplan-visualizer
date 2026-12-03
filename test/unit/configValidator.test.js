@@ -336,6 +336,306 @@ describe('ConfigValidator', function () {
             assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
         });
 
+        it('should reject CSS color with rgb injection', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'rgb(" onmouseover="alert(1)//';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'screenBg'));
+        });
+
+        it('should reject CSS color with rgba injection', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'rgba(" onload="alert(1)//';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'planBg'));
+        });
+
+        it('should reject CSS color with hsl injection', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'hsl("><img src=x onerror=alert(1)>)';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'screenBg'));
+        });
+
+        it('should reject CSS color with hsla injection', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'hsla(0, 50%, 50%, 0.5)"><script>alert(1)</script>';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'planBg'));
+        });
+
+        it('should reject CSS color with semicolon injection', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#fff; background-image: url(javascript:alert(1))';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'screenBg'));
+        });
+
+        it('should reject CSS color with quote and event handler', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'red" onmouseover="alert(1)';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'planBg'));
+        });
+
+        it('should reject CSS color with backticks', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '`alert(1)`';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'screenBg'));
+        });
+
+        it('should reject CSS color with newline', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'red\nalert(1)';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'planBg'));
+        });
+
+        it('should reject CSS color with invalid RGB component > 255', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'rgb(300, 0, 0)';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+        });
+
+        it('should reject CSS color with invalid HSL hue > 360', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'hsl(400, 50%, 50%)';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+        });
+
+        it('should accept valid HEX colors', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#fff';
+            config.planBg = '#000000';
+            config.backdropRadius = 16;
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept valid HEX alpha colors', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#ff000080';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept valid RGB colors', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'rgb(255, 0, 0)';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept valid RGBA colors', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'rgba(0, 255, 0, 0.5)';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept valid HSL colors', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'hsl(120, 100%, 50%)';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept valid HSLA colors', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'hsla(240, 100%, 50%, 0.75)';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept valid named colors', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'red';
+            config.planBg = 'transparent';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject bar font color with injection', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: 'javascript:alert(1)' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('font') && e.path.includes('color')));
+        });
+
+        it('should accept valid bar font color', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject device icon slot with invalid kind', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'invalid', value: 'x' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('kind')));
+        });
+
+        it('should reject device icon slot url with javascript scheme', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: 'javascript:alert(1)' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('value')));
+        });
+
+        it('should preserve full device icon after sanitizeConfig cycle (all five slots)', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 25,
+                        y: 75,
+                        icon: {
+                            kind: 'mfd',
+                            value: 'light',
+                            size: 64,
+                            opacity: 0.75,
+                            bg: { on: '#ff0000', off: '#00ff00', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' },
+                            color: { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' },
+                            border: { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' },
+                            slots: {
+                                on: { kind: 'emoji', value: '🔆' },
+                                off: { kind: 'emoji', value: '🌑' },
+                                min: { kind: 'emoji', value: '⚠️' },
+                                norm: { kind: 'emoji', value: '🟢' },
+                                max: { kind: 'emoji', value: '🔴' }
+                            }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            // Step 1: validate
+            const validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Initial validation failed: ${JSON.stringify(validation.errors)}`);
+            // Step 2: sanitize
+            const sanitized = sanitizeConfig(config);
+            // Step 3: validate again
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation after sanitize failed: ${JSON.stringify(revalidation.errors)}`);
+            // Step 4: verify all fields preserved
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'mfd');
+            assert.equal(device.icon.value, 'light');
+            assert.equal(device.icon.size, 64);
+            assert.equal(device.icon.opacity, 0.75);
+            assert.equal(device.x, 25);
+            assert.equal(device.y, 75);
+            assert.deepEqual(device.icon.bg, { on: '#ff0000', off: '#00ff00', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' });
+            assert.deepEqual(device.icon.color, { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' });
+            assert.deepEqual(device.icon.border, { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' });
+            assert.deepEqual(device.icon.slots, {
+                on: { kind: 'emoji', value: '🔆' },
+                off: { kind: 'emoji', value: '🌑' },
+                min: { kind: 'emoji', value: '⚠️' },
+                norm: { kind: 'emoji', value: '🟢' },
+                max: { kind: 'emoji', value: '🔴' }
+            });
+        });
+
         it('should reject invalid floor id', function () {
             const config = getDefaultConfig();
             config.floors.push({
