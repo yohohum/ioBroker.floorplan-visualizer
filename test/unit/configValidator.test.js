@@ -2273,5 +2273,71 @@ describe('ConfigValidator', function () {
             const result = validateConfig(config);
             assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
         });
+
+        it('should accept navy as named color', function () {
+            assert.isTrue(isValidCssColor('navy'));
+        });
+
+        it('should accept navy in device icon color map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: 'navy', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept all standard CSS named colors', function () {
+            const standardColors = [
+                'aliceblue','antiquewhite','aqua','aquamarine','azure','beige','bisque','black',
+                'blanchedalmond','blue','blueviolet','brown','burlywood','cadetblue','chartreuse',
+                'chocolate','coral','cornflowerblue','cornsilk','crimson','cyan','darkblue',
+                'darkcyan','darkgoldenrod','darkgray','darkgreen','darkgrey','darkkhaki',
+                'darkmagenta','darkolivegreen','darkorange','darkorchid','darkred','darksalmon',
+                'darkseagreen','darkslateblue','darkslategray','darkslategrey','darkturquoise',
+                'darkviolet','deeppink','deepskyblue','dimgray','dimgrey','dodgerblue','firebrick',
+                'floralwhite','forestgreen','fuchsia','gainsboro','ghostwhite','gold','goldenrod',
+                'gray','grey','green','greenyellow','honeydew','hotpink','indianred','indigo',
+                'ivory','khaki','lavender','lavenderblush','lawngreen','lemonchiffon','lightblue',
+                'lightcoral','lightcyan','lightgoldenrodyellow','lightgray','lightgrey','lightgreen',
+                'lightpink','lightsalmon','lightseagreen','lightskyblue','lightslategray',
+                'lightslategrey','lightsteelblue','lightyellow','lime','limegreen','linen',
+                'magenta','maroon','mediumaquamarine','mediumblue','mediumorchid','mediumpurple',
+                'mediumseagreen','mediumslateblue','mediumspringgreen','mediumturquoise',
+                'mediumvioletred','midnightblue','mintcream','mistyrose','moccasin','navy',
+                'navajowhite','oldlace','olive','olivedrab','orange','orangered','orchid',
+                'palegoldenrod','palegreen','paleturquoise','palevioletred','papayawhip',
+                'peachpuff','peru','pink','plum','powderblue','purple','rebeccapurple','red',
+                'rosybrown','royalblue','saddlebrown','salmon','sandybrown','seagreen','seashell',
+                'sienna','silver','skyblue','slateblue','slategray','slategrey','snow','springgreen',
+                'steelblue','tan','teal','thistle','tomato','turquoise','violet','wheat','white',
+                'whitesmoke','yellow','yellowgreen'
+            ];
+            standardColors.forEach(color => {
+                assert.isTrue(isValidCssColor(color), `Should accept standard CSS color: ${color}`);
+            });
+        });
     });
 });
