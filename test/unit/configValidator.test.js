@@ -1971,4 +1971,307 @@ describe('ConfigValidator', function () {
             assert.isTrue(revalidation.isValid(), `Re-validation failed: ${JSON.stringify(revalidation.errors)}`);
         });
     });
+
+    describe('Device icon color map type validation', function () {
+        it('should accept valid string color values in bg map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: '#ff0000', off: '#00ff00' },
+                            color: { on: '#ffffff', off: '#000000' },
+                            border: { on: '#0000ff', off: '#ffff00' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject number value in bg map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: 123, off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.bg.on') && e.message === 'Must be a string'));
+        });
+
+        it('should reject array value in bg map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: ['#ff0000'], off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.bg.on') && e.message === 'Must be a string'));
+        });
+
+        it('should reject boolean value in color map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: true, off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.color.on') && e.message === 'Must be a string'));
+        });
+
+        it('should reject nested object value in border map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: { nested: 'value' }, off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.border.on') && e.message === 'Must be a string'));
+        });
+
+        it('should accept null and undefined values in color maps (silently dropped)', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: '#ff0000', off: null },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should sanitize number value in bg map to dropped key', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: 123, off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.notProperty(device.icon.bg, 'on');
+            assert.equal(device.icon.bg.off, '#fff');
+        });
+    });
+
+    describe('CSS named colors validation', function () {
+        it('should accept rebeccapurple as named color', function () {
+            assert.isTrue(isValidCssColor('rebeccapurple'));
+        });
+
+        it('should accept aliceblue as named color', function () {
+            assert.isTrue(isValidCssColor('aliceblue'));
+        });
+
+        it('should accept darkslategray as named color', function () {
+            assert.isTrue(isValidCssColor('darkslategray'));
+        });
+
+        it('should accept gray and grey as named colors', function () {
+            assert.isTrue(isValidCssColor('gray'));
+            assert.isTrue(isValidCssColor('grey'));
+        });
+
+        it('should reject mint as named color', function () {
+            assert.isFalse(isValidCssColor('mint'));
+        });
+
+        it('should reject cream as named color', function () {
+            assert.isFalse(isValidCssColor('cream'));
+        });
+
+        it('should reject peach as named color', function () {
+            assert.isFalse(isValidCssColor('peach'));
+        });
+
+        it('should reject lightturquoise as named color', function () {
+            assert.isFalse(isValidCssColor('lightturquoise'));
+        });
+
+        it('should reject arbitrary string as named color', function () {
+            assert.isFalse(isValidCssColor('foobar'));
+            assert.isFalse(isValidCssColor('not-a-color'));
+        });
+
+        it('should reject dangerous strings as named colors', function () {
+            assert.isFalse(isValidCssColor('<script>alert(1)</script>'));
+            assert.isFalse(isValidCssColor('red" onmouseover="alert(1)'));
+            assert.isFalse(isValidCssColor('url(javascript:alert(1))'));
+            assert.isFalse(isValidCssColor('expression(alert(1))'));
+        });
+
+        it('should accept rebeccapurple in device icon color map', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            bg: { on: 'rebeccapurple', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+    });
 });
