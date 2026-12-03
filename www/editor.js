@@ -132,9 +132,9 @@ function saveConfig(cb){adminFetch('/api/config',{method:'POST',body:JSON.string
 function screenBg(){return(config&&config.screenBg)||'#f7f9fc';}
 function backdropRadius(){return(config&&config.backdropRadius!=null)?config.backdropRadius:16;}
 function applyScreenBg(){
-document.body.style.background=screenBg();
+document.body.style.background=safeColor(screenBg(),'#f7f9fc');
 var peas=document.querySelectorAll('.pea');
-peas.forEach(function(p){p.style.background=planBg();});
+peas.forEach(function(p){p.style.background=safeColor(planBg(),'#2a2f36');});
 var inners=document.querySelectorAll('.plan-inner');
 inners.forEach(function(p){p.style.borderRadius=backdropRadius()+'px';});
 }

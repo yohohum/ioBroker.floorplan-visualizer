@@ -339,14 +339,14 @@ renderPlan(getFloor());
 }
 function renderPlan(f){
 var c=document.getElementById('planContainer');
-c.style.background=screenBg();
+var safeScreenBg=safeColor(screenBg(),'#14161a');
+c.style.background=safeScreenBg;
 if(!f||!f.image){
 c.innerHTML='<div class="loading">Нет изображения</div>';
 return;
 }
 var radius=backdropRadius()+'px';
 var imgUrl=safeUrl(f.image);
-var radius=backdropRadius()+'px';
 var safePlanBg=safeColor(planBg(),'#2a2f36');
 c.innerHTML='<div class="plan-inner" id="planInner" style="background:'+safePlanBg+';border-radius:'+radius+'"><div class="bar" id="floorBar"></div><div class="bar" id="layerBar"></div><div class="plan-content" id="planContent"><img src="'+imgUrl+'" class="plan-image" onerror="planImageMissing()" onload="applyLayout()"></div></div>';
 buildBars(f);
@@ -489,7 +489,7 @@ var inner=document.getElementById('planInner');
 var content=document.getElementById('planContent');
 var img=document.querySelector('.plan-image');
 if(!c||!inner||!content||!img||!img.naturalWidth)return;
-c.style.background=screenBg();
+c.style.background=safeColor(screenBg(),'#14161a');
 inner.style.borderRadius=backdropRadius()+'px';
 var mode=scaleMode();
 var winW=c.clientWidth;

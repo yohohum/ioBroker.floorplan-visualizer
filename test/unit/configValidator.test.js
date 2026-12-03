@@ -1819,4 +1819,156 @@ describe('ConfigValidator', function () {
             assert.doesNotThrow(() => result.throwIfInvalid());
         });
     });
+
+    describe('sanitizeConfig - color validation (defense in depth)', function () {
+        it('should sanitize screenBg with javascript injection to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'javascript:alert(1)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with data URI injection to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'data:text/html,<script>alert(1)</script>';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with CSS injection to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#fff; background-image: url(javascript:alert(1))';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with event handler to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'red" onmouseover="alert(1)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with backticks to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '`alert(1)`';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with empty string to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with null to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = null;
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should sanitize screenBg with undefined to default', function () {
+            const config = getDefaultConfig();
+            config.screenBg = undefined;
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#f7f9fc');
+        });
+
+        it('should preserve valid HEX screenBg', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#ff0000';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, '#ff0000');
+        });
+
+        it('should preserve valid RGB screenBg', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'rgb(255, 0, 0)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, 'rgb(255, 0, 0)');
+        });
+
+        it('should preserve valid named screenBg', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'red';
+            const result = sanitizeConfig(config);
+            assert.equal(result.screenBg, 'red');
+        });
+
+        it('should sanitize planBg with javascript injection to default', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'javascript:alert(1)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, '#2a2f36');
+        });
+
+        it('should sanitize planBg with data URI injection to default', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'data:text/html,<script>alert(1)</script>';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, '#2a2f36');
+        });
+
+        it('should sanitize planBg with CSS injection to default', function () {
+            const config = getDefaultConfig();
+            config.planBg = '#fff; background-image: url(javascript:alert(1))';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, '#2a2f36');
+        });
+
+        it('should sanitize planBg with event handler to default', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'red" onmouseover="alert(1)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, '#2a2f36');
+        });
+
+        it('should preserve valid HEX planBg', function () {
+            const config = getDefaultConfig();
+            config.planBg = '#00ff00';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, '#00ff00');
+        });
+
+        it('should preserve valid RGBA planBg', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'rgba(0, 255, 0, 0.5)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, 'rgba(0, 255, 0, 0.5)');
+        });
+
+        it('should preserve valid HSL planBg', function () {
+            const config = getDefaultConfig();
+            config.planBg = 'hsl(120, 100%, 50%)';
+            const result = sanitizeConfig(config);
+            assert.equal(result.planBg, 'hsl(120, 100%, 50%)');
+        });
+
+        it('should round-trip screenBg through validate→sanitize→validate', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#ff0000';
+            config.planBg = '#00ff00';
+            const validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Initial validation failed: ${JSON.stringify(validation.errors)}`);
+            const sanitized = sanitizeConfig(config);
+            assert.equal(sanitized.screenBg, '#ff0000');
+            assert.equal(sanitized.planBg, '#00ff00');
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation failed: ${JSON.stringify(revalidation.errors)}`);
+        });
+
+        it('should round-trip malicious screenBg through validate→sanitize→validate', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'javascript:alert(1)';
+            const validation = validateConfig(config);
+            assert.isFalse(validation.isValid(), 'Invalid screenBg should fail validation');
+            const sanitized = sanitizeConfig(config);
+            assert.equal(sanitized.screenBg, '#f7f9fc', 'Invalid screenBg should be replaced with default');
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation failed: ${JSON.stringify(revalidation.errors)}`);
+        });
+    });
 });
