@@ -17,10 +17,56 @@ var emojiGroups={'Освещение':['💡','🔆','💫','🕯️','✨'],'Р
 function showDebug(m){var b=$('debugBanner');if(b){b.style.display='block';b.textContent=m;}}
 window.addEventListener('error',function(e){showDebug('JS: '+e.message+' ('+e.lineno+')');});
 function esc(s){return(s==null)?'':String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#039;');}
+const NAMED_COLORS = new Set([
+    'red','green','blue','black','white','yellow','orange','purple','pink',
+    'gray','grey','brown','cyan','magenta','lime','navy','olive','maroon',
+    'teal','aqua','fuchsia','silver','gold','indigo','violet','crimson',
+    'salmon','coral','turquoise','khaki','plum','orchid','peru','tan','wheat',
+    'beige','azure','ivory','lavender','mint','cream','peach','tomato',
+    'bisque','blanchedalmond','papayawhip','moccasin','navajowhite',
+    'antiquewhite','linen','seashell','floralwhite','ghostwhite',
+    'whitesmoke','snow','oldlace','honeydew','mintcream','aliceblue',
+    'steelblue','cornflowerblue','royalblue','mediumblue','darkblue',
+    'midnightblue','slateblue','mediumslateblue','mediumpurple','blueviolet',
+    'darkviolet','darkorchid','darkmagenta','palevioletred',
+    'mediumvioletred','deeppink','hotpink','lightpink','lightcoral',
+    'indianred','firebrick','darkred','orangered','darkorange','goldenrod',
+    'darkgoldenrod','lightyellow','darkkhaki','olivedrab','yellowgreen',
+    'chartreuse','lawngreen','limegreen','forestgreen','darkgreen','seagreen',
+    'mediumseagreen','springgreen','mediumspringgreen','palegreen','lightgreen',
+    'mediumaquamarine','aquamarine','lightturquoise','paleturquoise',
+    'darkturquoise','lightcyan','darkcyan','darkslategray','slategray',
+    'lightslategray','dimgray','darkgray','lightgray','gainsboro','oldlace',
+    'seashell','snow','whitesmoke','white','black','navy','slateblue',
+    'darkslateblue','mediumslateblue','dodgerblue','deepskyblue','skyblue',
+    'lightskyblue','lightsteelblue','steelblue','lightslategray','slategray',
+    'darkslategray','silver','gray','dimgray','lightgray','gainsboro',
+    'whitesmoke','mistyrose','lavenderblush','lavender','azure','mintcream',
+    'honeydew','ivory','antiquewhite','peachpuff','moccasin','bisque',
+    'blanchedalmond','navajowhite','papayawhip','cornsilk','lemonchiffon',
+    'lightgoldenrodyellow','palegoldenrod','khaki','darkkhaki','olive',
+    'yellowgreen','greenyellow','chartreuse','lime','limegreen','green',
+    'palegreen','lightgreen','mediumspringgreen','springgreen','mediumseagreen',
+    'seagreen','darkgreen','greenyellow','lightgreen','palegreen',
+    'aquamarine','mediumaquamarine','turquoise','lightturquoise','paleturquoise',
+    'darkturquoise','cyan','lightcyan','darkcyan','teal','darkcyan',
+    'lightseagreen','cadetblue','powderblue','lightblue','skyblue','lightskyblue',
+    'deepskyblue','dodgerblue','cornflowerblue','royalblue','blue','mediumblue',
+    'darkblue','navy','midnightblue','slateblue','darkslateblue',
+    'mediumslateblue','mediumpurple','blueviolet','darkviolet','darkorchid',
+    'darkmagenta','purple','mediumpurple','blueviolet','darkviolet',
+    'palevioletred','mediumvioletred','deeppink','hotpink','lightpink','pink',
+    'lightpink','hotpink','deeppink','mediumvioletred','palevioletred',
+    'maroon','darkmagenta','darkviolet','blueviolet','darkorchid','orchid',
+    'mediumorchid','mediumpurple','blueviolet','darkviolet','indigo',
+    'slateblue','darkslateblue','mediumslateblue','slateblue','royalblue',
+    'cornflowerblue','steelblue','lightsteelblue','mediumblue','blue',
+    'transparent','currentcolor','inherit','initial','unset'
+]);
 function isValidCssColor(value){
 if(typeof value!=='string'||value.length===0||value.length>64)return false;
 if(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/i.test(value))return true;
-if(/^[a-z-]+$/i.test(value))return true;
+if(/^[a-z-]+$/i.test(value)&&NAMED_COLORS.has(value.toLowerCase()))return true;
 const m=value.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*(0(?:\.\d+)?|[01](?:\.\d+)?|\.\d+))?\s*\)$/i);
 if(m){const r=parseInt(m[1],10),g=parseInt(m[2],10),b=parseInt(m[3],10);if(r<0||r>255||g<0||g>255||b<0||b>255)return false;if(m[4]!==undefined){const a=parseFloat(m[4]);if(a<0||a>1)return false;}return true;}
 const h=value.match(/^hsla?\(\s*(\d{1,3})\s*,\s*(\d{1,3})%\s*,\s*(\d{1,3})%\s*(?:,\s*(0(?:\.\d+)?|[01](?:\.\d+)?|\.\d+))?\s*\)$/i);
@@ -388,7 +434,7 @@ function planBg(){return(config&&config.planBg)||'#2a2f36';}
 function renderFloorWorkspace(){
 renderFloorTabs();
 var w=$('fw');var cur=getCurrentFloor();
-if(!cur){w.innerHTML='<div class="pempty" style="background:'+planBg()+'">🏠 Добавьте этаж</div>';stopLive();return;}
+if(!cur){w.innerHTML='<div class="pempty" style="background:'+safeColor(planBg(),'#2a2f36')+'">🏠 Добавьте этаж</div>';stopLive();return;}
 var floor=cur.floor,fIdx=cur.idx;
 if(!currentLayerId||!floor.layers.some(function(l){return l.id===currentLayerId;}))currentLayerId=floor.layers[0]?floor.layers[0].id:null;
 // Если этаж не менялся — не пересоздаём изображение (избегаем мигания)
@@ -415,8 +461,9 @@ chips+='</div>';});
 var imgUrl=safeUrl(floor.image);
 var h='<div class="ftb"><strong>Слои:</strong><div class="ls">'+chips+'<button class="md-btn tonal small" onclick="addLayer('+fIdx+')">+ Слой</button></div><span class="spacer"></span><button class="md-btn filled small" onclick="openAddDeviceModal('+fIdx+')">+ Объект</button></div>';
 var sm=scaleMode();
-if(floor.image)h+='<div class="pea scale-'+sm+'" id="pea" style="background:'+planBg()+';border-radius:'+backdropRadius()+'px" onclick="handlePlanClick(event)" oncontextmenu="handlePlanContextMenu(event)"><div class="plan-inner" id="planInner" style="border-radius:'+backdropRadius()+'px"><img src="'+imgUrl+CACHE_BUSTER+'" id="peaImg"></div></div>';
-else h+='<div class="pea scale-'+sm+'" style="background:'+planBg()+';border-radius:'+backdropRadius()+'px"><div class="pempty">🖼️ Загрузите план</div></div>';
+var safePlanBg=safeColor(planBg(),'#2a2f36');
+if(floor.image)h+='<div class="pea scale-'+sm+'" id="pea" style="background:'+safePlanBg+';border-radius:'+backdropRadius()+'px" onclick="handlePlanClick(event)" oncontextmenu="handlePlanContextMenu(event)"><div class="plan-inner" id="planInner" style="border-radius:'+backdropRadius()+'px"><img src="'+imgUrl+CACHE_BUSTER+'" id="peaImg"></div></div>';
+else h+='<div class="pea scale-'+sm+'" style="background:'+safePlanBg+';border-radius:'+backdropRadius()+'px"><div class="pempty">🖼️ Загрузите план</div></div>';
 w.innerHTML=h;
 lastRenderedFloorId=floor.id;
 applyScreenBg();

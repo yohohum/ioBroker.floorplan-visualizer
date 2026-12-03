@@ -2125,9 +2125,12 @@ class FloorplanVisualizer extends utils.Adapter {
         app.get('/api/config', async (req, res) => {
             try {
                 const state = await this.getStateAsync('config');
-                const config = state && state.val ? JSON.parse(state.val) : { floors: [] };
+                const rawConfig = state && state.val ? JSON.parse(state.val) : { floors: [] };
+                // Re-validate and sanitize config from ioBroker state to prevent
+                // serving dangerous values if state was modified outside Admin API
+                const sanitized = sanitizeConfig(rawConfig);
                 // Return minimized public config for presentation
-                const publicConfig = self.buildPublicPresentationConfig(config);
+                const publicConfig = self.buildPublicPresentationConfig(sanitized);
                 res.json(publicConfig);
             } catch (e) {
                 self.log.error(`Presentation Config GET error: ${e.message}`);

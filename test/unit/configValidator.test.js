@@ -1,7 +1,7 @@
 'use strict';
 
 const chai = require('chai');
-const { validateConfig, sanitizeConfig, getDefaultConfig, ValidationResult } = require('../../lib/configValidator');
+const { validateConfig, sanitizeConfig, getDefaultConfig, ValidationResult, isValidCssColor } = require('../../lib/configValidator');
 
 const assert = chai.assert;
 
@@ -1190,6 +1190,611 @@ describe('ConfigValidator', function () {
             assert.deepEqual(device.icon.color, { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' });
             assert.deepEqual(device.icon.border, { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' });
             assert.deepEqual(device.icon.slots, { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } });
+        });
+    });
+
+    describe('CSS color validation - valid values', function () {
+        it('should accept HEX 3-digit colors', function () {
+            assert.isTrue(isValidCssColor('#fff'));
+            assert.isTrue(isValidCssColor('#000'));
+            assert.isTrue(isValidCssColor('#abc'));
+        });
+
+        it('should accept HEX 6-digit colors', function () {
+            assert.isTrue(isValidCssColor('#ff0000'));
+            assert.isTrue(isValidCssColor('#00ff00'));
+            assert.isTrue(isValidCssColor('#0000ff'));
+            assert.isTrue(isValidCssColor('#FFFFFF'));
+        });
+
+        it('should accept HEX 8-digit colors with alpha', function () {
+            assert.isTrue(isValidCssColor('#ff000080'));
+            assert.isTrue(isValidCssColor('#00ff00ff'));
+        });
+
+        it('should accept valid RGB colors', function () {
+            assert.isTrue(isValidCssColor('rgb(255, 0, 0)'));
+            assert.isTrue(isValidCssColor('rgb(0, 255, 0)'));
+            assert.isTrue(isValidCssColor('rgb(0, 0, 255)'));
+            assert.isTrue(isValidCssColor('rgb(  255  ,  0  ,  0  )'));
+        });
+
+        it('should accept valid RGBA colors', function () {
+            assert.isTrue(isValidCssColor('rgba(255, 0, 0, 0.5)'));
+            assert.isTrue(isValidCssColor('rgba(0, 255, 0, 1)'));
+            assert.isTrue(isValidCssColor('rgba(0, 0, 255, 0)'));
+        });
+
+        it('should accept valid HSL colors', function () {
+            assert.isTrue(isValidCssColor('hsl(0, 100%, 50%)'));
+            assert.isTrue(isValidCssColor('hsl(120, 100%, 50%)'));
+            assert.isTrue(isValidCssColor('hsl(240, 100%, 50%)'));
+        });
+
+        it('should accept valid HSLA colors', function () {
+            assert.isTrue(isValidCssColor('hsla(0, 100%, 50%, 0.5)'));
+            assert.isTrue(isValidCssColor('hsla(120, 100%, 50%, 1)'));
+            assert.isTrue(isValidCssColor('hsla(240, 100%, 50%, 0)'));
+        });
+
+        it('should accept standard named CSS colors', function () {
+            assert.isTrue(isValidCssColor('red'));
+            assert.isTrue(isValidCssColor('blue'));
+            assert.isTrue(isValidCssColor('green'));
+            assert.isTrue(isValidCssColor('transparent'));
+            assert.isTrue(isValidCssColor('currentColor'));
+        });
+
+        it('should accept screenBg and planBg colors in config', function () {
+            const config = getDefaultConfig();
+            config.screenBg = '#ff0000';
+            config.planBg = 'rgb(0, 255, 0)';
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept bar font colors', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: '#ffffff' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+    });
+
+    describe('CSS color validation - invalid values', function () {
+        it('should reject arbitrary letter-dash strings', function () {
+            assert.isFalse(isValidCssColor('foobar'));
+            assert.isFalse(isValidCssColor('not-a-color'));
+            assert.isFalse(isValidCssColor('x-y-z'));
+        });
+
+        it('should reject RGB injection attacks', function () {
+            assert.isFalse(isValidCssColor('rgb(" onmouseover="alert(1)//'));
+            assert.isFalse(isValidCssColor('rgb(255, 0, 0) onmouseover=alert(1)'));
+        });
+
+        it('should reject RGBA injection attacks', function () {
+            assert.isFalse(isValidCssColor('rgba(" onload="alert(1)//'));
+        });
+
+        it('should reject HSL injection attacks', function () {
+            assert.isFalse(isValidCssColor('hsl("><img src=x onerror=alert(1)>)'));
+        });
+
+        it('should reject HSLA injection attacks', function () {
+            assert.isFalse(isValidCssColor('hsla(0, 50%, 50%, 0.5)"><script>alert(1)</script>'));
+        });
+
+        it('should reject CSS semicolon injection', function () {
+            assert.isFalse(isValidCssColor('#fff; background-image: url(javascript:alert(1))'));
+            assert.isFalse(isValidCssColor('red; color: expression(alert(1))'));
+        });
+
+        it('should reject quote and event handler injection', function () {
+            assert.isFalse(isValidCssColor('red" onmouseover="alert(1)'));
+            assert.isFalse(isValidCssColor('red\' onclick=\'alert(1)\''));
+        });
+
+        it('should reject backticks and newlines', function () {
+            assert.isFalse(isValidCssColor('`alert(1)`'));
+            assert.isFalse(isValidCssColor('red\nalert(1)'));
+            assert.isFalse(isValidCssColor('red\talert(1)'));
+        });
+
+        it('should reject invalid RGB components > 255', function () {
+            assert.isFalse(isValidCssColor('rgb(256, 0, 0)'));
+            assert.isFalse(isValidCssColor('rgb(0, 300, 0)'));
+            assert.isFalse(isValidCssColor('rgb(0, 0, 999)'));
+        });
+
+        it('should reject invalid HSL values', function () {
+            assert.isFalse(isValidCssColor('hsl(400, 50%, 50%)'));
+            assert.isFalse(isValidCssColor('hsl(0, 150%, 50%)'));
+            assert.isFalse(isValidCssColor('hsl(0, 50%, 150%)'));
+        });
+
+        it('should reject invalid alpha values', function () {
+            assert.isFalse(isValidCssColor('rgba(255, 0, 0, 1.5)'));
+            assert.isFalse(isValidCssColor('rgba(255, 0, 0, -0.1)'));
+            assert.isFalse(isValidCssColor('hsla(0, 100%, 50%, 2)'));
+        });
+
+        it('should reject empty, null, and non-string values', function () {
+            assert.isFalse(isValidCssColor(''));
+            assert.isFalse(isValidCssColor(null));
+            assert.isFalse(isValidCssColor(undefined));
+            assert.isFalse(isValidCssColor(123));
+            assert.isFalse(isValidCssColor(['red']));
+            assert.isFalse(isValidCssColor({ color: 'red' }));
+        });
+
+        it('should reject screenBg with injection in config', function () {
+            const config = getDefaultConfig();
+            config.screenBg = 'rgb(" onmouseover="alert(1)//';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'screenBg'));
+        });
+
+        it('should reject planBg with injection in config', function () {
+            const config = getDefaultConfig();
+            config.planBg = '#fff; background-image: url(javascript:alert(1))';
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'planBg'));
+        });
+
+        it('should reject bar font color with injection', function () {
+            const config = getDefaultConfig();
+            config.floorBar = {
+                height: 40,
+                width: 120,
+                gap: 8,
+                radius: 100,
+                orient: 'h',
+                position: 'top',
+                align: 'center',
+                textAlign: 'left',
+                iconPos: 'left',
+                active: { bg: '#0cbaba', border: '#0cbaba', font: { family: 'Roboto', weight: '500', size: '14px', color: 'javascript:alert(1)' } },
+                inactive: { bg: '#2a2f36', border: '#3a4048', font: { family: 'Roboto', weight: '500', size: '14px', color: '#e8eaed' } }
+            };
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('font') && e.path.includes('color')));
+        });
+    });
+
+    describe('Device icon structure validation', function () {
+        it('should accept valid device icon with all five slots', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#000', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' },
+                            color: { on: '#000', off: '#fff', min: '#000000', norm: '#ffffff', max: '#000000' },
+                            border: { on: '#000', off: '#fff', min: '#ffffff', norm: '#000000', max: '#ffffff' },
+                            slots: {
+                                on: { kind: 'emoji', value: '🔆' },
+                                off: { kind: 'emoji', value: '🌑' },
+                                min: { kind: 'emoji', value: '⚠️' },
+                                norm: { kind: 'emoji', value: '🟢' },
+                                max: { kind: 'emoji', value: '🔴' }
+                            }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject invalid slot key in device icon', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { invalid: { kind: 'emoji', value: 'x' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('invalid')));
+        });
+
+        it('should reject invalid color map key in device icon', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', invalid: '#000' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('bg') && e.path.includes('invalid')));
+        });
+
+        it('should reject bg/color/border as non-object', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: '#ff0000',
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.bg')));
+        });
+
+        it('should reject bg/color/border as array', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: ['#ff0000', '#00ff00'],
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.bg')));
+        });
+
+        it('should reject slot with invalid kind', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'invalid', value: 'x' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('kind')));
+        });
+
+        it('should reject slot URL with javascript scheme', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: 'javascript:alert(1)' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('value')));
+        });
+
+        it('should reject slot MFD with unsafe name', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'mfd', value: '../etc/passwd' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('value')));
+        });
+    });
+
+    describe('Device icon sanitization round-trip', function () {
+        it('should preserve all fields after validate→sanitize→validate cycle', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 25,
+                        y: 75,
+                        icon: {
+                            kind: 'mfd',
+                            value: 'light',
+                            size: 64,
+                            opacity: 0.75,
+                            bg: { on: '#ff0000', off: '#00ff00', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' },
+                            color: { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' },
+                            border: { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' },
+                            slots: {
+                                on: { kind: 'emoji', value: '🔆' },
+                                off: { kind: 'emoji', value: '🌑' },
+                                min: { kind: 'emoji', value: '⚠️' },
+                                norm: { kind: 'emoji', value: '🟢' },
+                                max: { kind: 'emoji', value: '🔴' }
+                            }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            // Step 1: validate
+            const validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Initial validation failed: ${JSON.stringify(validation.errors)}`);
+            // Step 2: sanitize
+            const sanitized = sanitizeConfig(config);
+            // Step 3: validate again
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation after sanitize failed: ${JSON.stringify(revalidation.errors)}`);
+            // Step 4: verify all fields preserved
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'mfd');
+            assert.equal(device.icon.value, 'light');
+            assert.equal(device.icon.size, 64);
+            assert.equal(device.icon.opacity, 0.75);
+            assert.equal(device.x, 25);
+            assert.equal(device.y, 75);
+            assert.deepEqual(device.icon.bg, { on: '#ff0000', off: '#00ff00', min: '#ffff00', norm: '#0000ff', max: '#ff00ff' });
+            assert.deepEqual(device.icon.color, { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' });
+            assert.deepEqual(device.icon.border, { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' });
+            assert.deepEqual(device.icon.slots, {
+                on: { kind: 'emoji', value: '🔆' },
+                off: { kind: 'emoji', value: '🌑' },
+                min: { kind: 'emoji', value: '⚠️' },
+                norm: { kind: 'emoji', value: '🟢' },
+                max: { kind: 'emoji', value: '🔴' }
+            });
+        });
+
+        it('should drop invalid keys from color maps during sanitization', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', invalid: '#000', extra: '#ff0000' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' }, bogus: { kind: 'emoji', value: 'x' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            // Invalid keys should be dropped
+            assert.notProperty(device.icon.bg, 'invalid');
+            assert.notProperty(device.icon.bg, 'extra');
+            assert.notProperty(device.icon.slots, 'bogus');
+            // Valid keys should be preserved
+            assert.equal(device.icon.bg.on, '#fff');
+            assert.deepEqual(device.icon.slots, { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } });
+        });
+
+        it('should sanitize malicious color values in device icon', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: 'javascript:alert(1)', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const sanitized = sanitizeConfig(config);
+            const device = sanitized.floors[0].layers[0].devices[0];
+            // Malicious color should be dropped
+            assert.notProperty(device.icon.bg, 'on');
+            // Valid colors should be preserved
+            assert.equal(device.icon.bg.off, '#fff');
         });
     });
 
