@@ -115,8 +115,17 @@
     "adminPort": 8083,
     "presentationPort": 8084,
     "bind": "0.0.0.0",
-    "adminApiToken": ""
+    "adminApiToken": "",
+    "sessionSecret": ""
   },
+  "protectedNative": [
+    "adminApiToken",
+    "sessionSecret"
+  ],
+  "encryptedNative": [
+    "adminApiToken",
+    "sessionSecret"
+  ],
   "objects": [],
   "states": []
 }

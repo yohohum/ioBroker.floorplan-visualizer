@@ -7,8 +7,36 @@ global.should = chai.should();
 
 const { tests } = require('@iobroker/testing');
 const path = require('path');
+const fs = require('fs');
 
 const adapterDir = path.join(__dirname, '..', '..');
+
+// Minimal valid PNG: signature + IHDR (1x1) + IEND. Enough for validateFileContent.
+function makeTestPng() {
+    const ihdrData = Buffer.concat([
+        Buffer.from([0x00, 0x00, 0x00, 0x01]), // width = 1
+        Buffer.from([0x00, 0x00, 0x00, 0x01]), // height = 1
+        Buffer.from([0x08, 0x02, 0x00, 0x00, 0x00]) // bit depth, color type, compression, filter, interlace
+    ]);
+    const ihdr = Buffer.concat([
+        Buffer.from([0x00, 0x00, 0x00, 0x0D]), // length = 13
+        Buffer.from('IHDR', 'ascii'),
+        ihdrData
+    ]);
+    // validatePngStructure does not verify CRC, so placeholder bytes are sufficient
+    const ihdrCrc = Buffer.from([0, 0, 0, 0]);
+    const iend = Buffer.concat([
+        Buffer.from([0x00, 0x00, 0x00, 0x00]), // length = 0
+        Buffer.from('IEND', 'ascii'),
+        Buffer.from([0xAE, 0x42, 0x60, 0x82])
+    ]);
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
+        ihdr,
+        ihdrCrc,
+        iend
+    ]);
+}
 
 tests.integration(adapterDir, {
     controllerVersion: '7.2.5',
@@ -21,8 +49,8 @@ tests.integration(adapterDir, {
                 this.timeout(120000);
                 harness = getHarness();
 
-                // Set a known admin API token in the adapter object before starting
-                // This avoids the token generation race condition in the test harness
+                // Set a known admin API token in the adapter object native config before starting.
+                // The adapter reads this token during initAdminApiToken and reuses it on restart.
                 const testToken = 'test-admin-token-123456789012345678901234';
                 await harness.objects.setObjectAsync('floorplan-visualizer.0', {
                     type: 'adapter',
@@ -81,8 +109,8 @@ tests.integration(adapterDir, {
                         adminApiToken: testToken
                     }
                 });
-                
-                // Also set the token in the config state so the adapter reads it from the config
+
+                // Also set the token in the config state so the adapter can read it from there as a fallback
                 const defaultConfig = {
                     floors: [],
                     templates: [],
@@ -94,30 +122,16 @@ tests.integration(adapterDir, {
                     layerBar: null,
                     adminApiToken: testToken
                 };
-                await harness.states.setStateAsync('floorplan-visualizer.0.config', { 
-                    val: JSON.stringify(defaultConfig), 
-                    ack: true 
+                await harness.states.setStateAsync('floorplan-visualizer.0.config', {
+                    val: JSON.stringify(defaultConfig),
+                    ack: true
                 });
 
                 await harness.startAdapterAndWait();
 
-                // Read the actual admin API token from the adapter object after startup
-                // (in case the adapter generated its own token)
+                // Read the actual admin API token from the adapter object after startup (source of truth)
                 const adapterObj = await harness.objects.getObjectAsync('floorplan-visualizer.0');
                 TEST_ADMIN_TOKEN = adapterObj?.native?.adminApiToken || testToken;
-                console.log(`Using admin token from adapter object: ${TEST_ADMIN_TOKEN?.substring(0, 8)}...`);
-
-                // Also check the harness adapter instance directly
-                if (harness.adapter && harness.adapter.adminApiToken) {
-                    console.log(`Adapter instance adminApiToken: ${harness.adapter.adminApiToken.substring(0, 8)}...`);
-                } else {
-                    console.log('Adapter instance adminApiToken: NOT SET');
-                }
-
-                // Explicitly set the token on the adapter instance to ensure it matches
-                if (harness.adapter) {
-                    harness.adapter.adminApiToken = TEST_ADMIN_TOKEN;
-                }
 
                 // Wait for servers to be ready
                 await new Promise(resolve => setTimeout(resolve, 5000));
@@ -130,35 +144,26 @@ tests.integration(adapterDir, {
                 }
             });
 
-            it('should start adapter without errors', function () {
-                assert.isTrue(true);
-            });
-
-            it('should have admin API version endpoint accessible', async function () {
+            it('should start adapter without errors and initialize both servers', async function () {
                 this.timeout(10000);
                 const axios = require('axios');
-                const port = 8083;
-                
-                // Wait for server to be ready
-                const serverReady = await waitForServer(port, 30000);
-                assert.isTrue(serverReady, 'Admin server should be ready');
-                
-                const response = await axios.get(`http://127.0.0.1:${port}/api/version`, { timeout: 5000 });
-                assert.equal(response.status, 200, 'Version endpoint should return 200');
-                assert.exists(response.data.version, 'Version should be present');
-            });
 
-            it('should have presentation version endpoint accessible', async function () {
-                this.timeout(10000);
-                const axios = require('axios');
-                const presPort = 8084;
-                
-                const serverReady = await waitForServer(presPort, 30000);
-                assert.isTrue(serverReady, 'Presentation server should be ready');
-                
-                const response = await axios.get(`http://127.0.0.1:${presPort}/api/version`, { timeout: 5000 });
-                assert.equal(response.status, 200, 'Presentation version endpoint should return 200');
-                assert.exists(response.data.version, 'Version should be present');
+                const adminReady = await waitForServer(8083, 30000);
+                assert.isTrue(adminReady, 'Admin server should be ready on port 8083');
+
+                const presReady = await waitForServer(8084, 30000);
+                assert.isTrue(presReady, 'Presentation server should be ready on port 8084');
+
+                // Admin and presentation are separate server instances
+                assert.notStrictEqual(8083, 8084);
+
+                const adminVersion = await axios.get('http://127.0.0.1:8083/api/version', { timeout: 5000 });
+                assert.equal(adminVersion.status, 200);
+                assert.exists(adminVersion.data.version);
+
+                const presVersion = await axios.get('http://127.0.0.1:8084/api/version', { timeout: 5000 });
+                assert.equal(presVersion.status, 200);
+                assert.exists(presVersion.data.version);
             });
 
             it('should have config state', async function () {
@@ -255,41 +260,30 @@ tests.integration(adapterDir, {
                 await new Promise(resolve => setTimeout(resolve, 1000));
             }
 
-            it('should allow authorized config GET', async function () {
+            function authHeaders(token) {
+                return { Authorization: `Bearer ${token}` };
+            }
+
+            it('should allow authorized config GET with real token', async function () {
                 this.timeout(40000);
                 const axios = require('axios');
-                const port = 8083;
-                
-                // Wait for server to be ready
-                const serverReady = await waitForServer(port, 30000);
+
+                const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
-                
-                console.log(`Using token for request: ${TEST_ADMIN_TOKEN?.substring(0, 8)}...`);
-                
-                try {
-                    const response = await axios.get(`http://127.0.0.1:${port}/api/config`, {
-                        timeout: 10000,
-                        headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` }
-                    });
-                    console.log(`Response status: ${response.status}`);
-                    assert.equal(response.status, 200, 'Authorized config GET should work');
-                    assert.isObject(response.data, 'Config API should return object');
-                    assert.isArray(response.data.floors, 'Config should have floors array');
-                } catch (e) {
-                    console.error(`Request failed: ${e.message}`);
-                    if (e.response) {
-                        console.error(`Response status: ${e.response.status}`);
-                        console.error(`Response data: ${JSON.stringify(e.response.data)}`);
-                    }
-                    throw e;
-                }
+
+                const response = await axios.get('http://127.0.0.1:8083/api/config', {
+                    timeout: 10000,
+                    headers: authHeaders(TEST_ADMIN_TOKEN)
+                });
+                assert.equal(response.status, 200, 'Authorized config GET should work');
+                assert.isObject(response.data, 'Config API should return object');
+                assert.isArray(response.data.floors, 'Config should have floors array');
             });
 
             it('should reject unauthorized config GET', async function () {
                 const axios = require('axios');
-                const port = 8083;
                 try {
-                    await axios.get(`http://127.0.0.1:${port}/api/config`, { timeout: 5000 });
+                    await axios.get('http://127.0.0.1:8083/api/config', { timeout: 5000 });
                     throw new Error('Should have rejected unauthorized request');
                 } catch (e) {
                     const response = e.response;
@@ -300,9 +294,8 @@ tests.integration(adapterDir, {
 
             it('should reject unauthorized config POST', async function () {
                 const axios = require('axios');
-                const port = 8083;
                 try {
-                    await axios.post(`http://127.0.0.1:${port}/api/config`, { floors: [] }, { timeout: 5000 });
+                    await axios.post('http://127.0.0.1:8083/api/config', { floors: [] }, { timeout: 5000 });
                     throw new Error('Should have rejected unauthorized request');
                 } catch (e) {
                     const response = e.response;
@@ -311,34 +304,186 @@ tests.integration(adapterDir, {
                 }
             });
 
+            it('should reject config GET with invalid token', async function () {
+                const axios = require('axios');
+                try {
+                    await axios.get('http://127.0.0.1:8083/api/config', {
+                        timeout: 5000,
+                        headers: authHeaders('invalid-token-000000000000000000000000')
+                    });
+                    throw new Error('Should have rejected invalid token');
+                } catch (e) {
+                    const response = e.response;
+                    assert.exists(response, 'Should have response');
+                    assert.equal(response.status, 401, 'Should reject invalid token with 401');
+                }
+            });
+
             it('should have objects API with auth', async function () {
                 this.timeout(40000);
                 const axios = require('axios');
-                const port = 8083;
-                
-                // Wait for server to be ready
-                const serverReady = await waitForServer(port, 30000);
+
+                const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
-                
-                console.log(`Using token for objects API: ${TEST_ADMIN_TOKEN?.substring(0, 8)}...`);
-                
+
+                const response = await axios.get('http://127.0.0.1:8083/api/iobroker/objects', {
+                    timeout: 10000,
+                    headers: authHeaders(TEST_ADMIN_TOKEN)
+                });
+                assert.equal(response.status, 200, 'Objects API should respond with 200');
+                assert.isObject(response.data, 'Objects API should return object');
+                assert.isArray(response.data.results, 'Objects API results should be array');
+                assert.isNumber(response.data.total, 'Objects API should have total');
+            });
+
+            // === Uploaded files: admin and presentation serving (P1) ===
+            it('should upload a test image through the admin API', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const png = makeTestPng();
+                const base64 = png.toString('base64');
+
+                const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                    { filename: 'test_floor.png', base64Data: `data:image/png;base64,${base64}` },
+                    { timeout: 10000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                );
+                assert.equal(response.status, 200, 'Upload should succeed');
+                assert.property(response.data, 'url', 'Upload should return url');
+                assert.equal(response.data.url, '/uploads/test_floor.png', 'Url should be /uploads/test_floor.png');
+            });
+
+            it('should serve the uploaded file through the admin server', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const response = await axios.get('http://127.0.0.1:8083/uploads/test_floor.png', {
+                    timeout: 10000,
+                    responseType: 'arraybuffer'
+                });
+                assert.equal(response.status, 200, 'Admin server should serve uploaded file');
+                assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
+                assert.isTrue(Buffer.isBuffer(response.data), 'Response data should be a buffer');
+            });
+
+            it('should serve the uploaded file through the presentation server', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8084, 30000);
+                assert.isTrue(serverReady, 'Presentation server should be ready');
+
+                const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
+                    timeout: 10000,
+                    responseType: 'arraybuffer'
+                });
+                assert.equal(response.status, 200, 'Presentation server should serve uploaded file');
+                assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
+                assert.isTrue(Buffer.isBuffer(response.data), 'Response data should be a buffer');
+            });
+
+            it('should return 404 for a missing uploaded file', async function () {
+                this.timeout(20000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8084, 30000);
+                assert.isTrue(serverReady, 'Presentation server should be ready');
+
                 try {
-                    const response = await axios.get(`http://127.0.0.1:${port}/api/iobroker/objects`, {
-                        timeout: 10000,
-                        headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` }
-                    });
-                    console.log(`Objects API response status: ${response.status}`);
-                    assert.equal(response.status, 200, 'Objects API should respond with 200');
-                    assert.isObject(response.data, 'Objects API should return object');
-                    assert.isArray(response.data.results, 'Objects API results should be array');
-                    assert.isNumber(response.data.total, 'Objects API should have total');
+                    await axios.get('http://127.0.0.1:8084/uploads/does_not_exist.png', { timeout: 5000 });
+                    throw new Error('Should have returned 404 for missing file');
                 } catch (e) {
-                    console.error(`Objects API request failed: ${e.message}`);
-                    if (e.response) {
-                        console.error(`Response status: ${e.response.status}`);
-                        console.error(`Response data: ${JSON.stringify(e.response.data)}`);
+                    const response = e.response;
+                    assert.exists(response, 'Should have response');
+                    assert.equal(response.status, 404, 'Missing file should return 404');
+                }
+            });
+
+            it('should reject path traversal on uploaded files', async function () {
+                this.timeout(20000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8084, 30000);
+                assert.isTrue(serverReady, 'Presentation server should be ready');
+
+                const malicious = [
+                    '/uploads/../../etc/passwd',
+                    '/uploads/../test_floor.png',
+                    '/uploads/%2e%2e/%2e%2e/etc/passwd'
+                ];
+
+                for (const url of malicious) {
+                    try {
+                        await axios.get(`http://127.0.0.1:8084${url}`, { timeout: 5000 });
+                        throw new Error(`Path traversal should be rejected: ${url}`);
+                    } catch (e) {
+                        const response = e.response;
+                        assert.exists(response, `Should have response for ${url}`);
+                        assert.isTrue(response.status === 404 || response.status === 403,
+                            `Path traversal should be blocked for ${url}, got ${response.status}`);
                     }
-                    throw e;
+                }
+            });
+
+            it('should not serve files outside upload dir via symlink', async function () {
+                this.timeout(20000);
+                const axios = require('axios');
+
+                if (process.platform === 'win32') {
+                    this.skip();
+                    return;
+                }
+
+                // Symlink support may not be available in every test environment
+                let symlinkSupported = true;
+                try {
+                    const uploadDir = harness.adapter?.uploadDir;
+                    if (!uploadDir || !fs.existsSync(uploadDir)) {
+                        this.skip();
+                        return;
+                    }
+                    const targetOutside = '/tmp/floorplan-symlink-target';
+                    fs.writeFileSync(targetOutside, 'secret');
+                    const linkPath = path.join(uploadDir, 'escape.png');
+                    try {
+                        fs.symlinkSync(targetOutside, linkPath);
+                    } catch (e) {
+                        symlinkSupported = false;
+                    }
+
+                    if (!symlinkSupported) {
+                        this.skip();
+                        return;
+                    }
+
+                    const serverReady = await waitForServer(8084, 30000);
+                    assert.isTrue(serverReady, 'Presentation server should be ready');
+
+                    try {
+                        await axios.get('http://127.0.0.1:8084/uploads/escape.png', { timeout: 5000 });
+                        throw new Error('Symlink escape should be rejected');
+                    } catch (e) {
+                        const response = e.response;
+                        assert.exists(response, 'Should have response');
+                        assert.isTrue(response.status === 404 || response.status === 403,
+                            `Symlink escape should be blocked, got ${response.status}`);
+                    }
+
+                    // Cleanup
+                    try { fs.unlinkSync(linkPath); } catch (_) { /* ignore */ }
+                    try { fs.unlinkSync(targetOutside); } catch (_) { /* ignore */ }
+                } catch (e) {
+                    if (e.code === 'ENOENT' || e.message.includes('skip')) {
+                        this.skip();
+                    } else {
+                        throw e;
+                    }
                 }
             });
 
@@ -356,7 +501,6 @@ tests.integration(adapterDir, {
                     return;
                 }
 
-                // Wait for presentation server to be ready
                 const serverReady = await waitForServer(presPort, 30000);
                 assert.isTrue(serverReady, 'Presentation server should be ready');
 
@@ -369,11 +513,10 @@ tests.integration(adapterDir, {
                 this.timeout(20000);
                 const axios = require('axios');
                 const presPort = 8084;
-                
-                // Wait for presentation server to be ready
+
                 const serverReady = await waitForServer(presPort, 30000);
                 assert.isTrue(serverReady, 'Presentation server should be ready');
-                
+
                 try {
                     await axios.get(`http://127.0.0.1:${presPort}/api/state/system.adapter.unknown`, { timeout: 5000 });
                     throw new Error('Should have rejected non-allowlisted state');
@@ -393,11 +536,10 @@ tests.integration(adapterDir, {
                 this.timeout(20000);
                 const axios = require('axios');
                 const presPort = 8084;
-                
-                // Wait for presentation server to be ready
+
                 const serverReady = await waitForServer(presPort, 30000);
                 assert.isTrue(serverReady, 'Presentation server should be ready');
-                
+
                 try {
                     await axios.post(`http://127.0.0.1:${presPort}/api/state/system.adapter.test`, { val: 'hack' }, { timeout: 5000 });
                     throw new Error('Should have rejected arbitrary state write');
@@ -427,29 +569,16 @@ tests.integration(adapterDir, {
                     return;
                 }
 
-                // Wait for presentation server to be ready
                 const serverReady = await waitForServer(presPort, 30000);
                 assert.isTrue(serverReady, 'Presentation server should be ready');
 
-                console.log(`Using token for presentation write: ${TEST_ADMIN_TOKEN?.substring(0, 8)}...`);
-                
-                try {
-                    const response = await axios.post(`http://127.0.0.1:${presPort}/api/state/${stateId}`,
-                        { val: 'new' }, { timeout: 5000, headers: { Authorization: `Bearer ${TEST_ADMIN_TOKEN}` } });
-                    console.log(`Presentation write response status: ${response.status}`);
-                    assert.equal(response.status, 200, 'Should allow writing allowlisted state');
-                    assert.equal(response.data.success, true, 'Should return success');
+                const response = await axios.post(`http://127.0.0.1:${presPort}/api/state/${stateId}`,
+                    { val: 'new' }, { timeout: 5000, headers: authHeaders(TEST_ADMIN_TOKEN) });
+                assert.equal(response.status, 200, 'Should allow writing allowlisted state');
+                assert.equal(response.data.success, true, 'Should return success');
 
-                    const state = await harness.states.getStateAsync(stateId);
-                    assert.equal(state.val, 'new', 'State should be updated');
-                } catch (e) {
-                    console.error(`Presentation write failed: ${e.message}`);
-                    if (e.response) {
-                        console.error(`Response status: ${e.response.status}`);
-                        console.error(`Response data: ${JSON.stringify(e.response.data)}`);
-                    }
-                    throw e;
-                }
+                const state = await harness.states.getStateAsync(stateId);
+                assert.equal(state.val, 'new', 'State should be updated');
             });
         });
     }

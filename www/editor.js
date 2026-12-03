@@ -16,7 +16,7 @@ var WEIGHTS=[['300','Light (300)'],['400','Regular (400)'],['500','Medium (500)'
 var emojiGroups={'Освещение':['💡','🔆','💫','🕯️','✨'],'Розетки':['🔌','⚡','🔋'],'Климат':['🌡️','💧','❄️'],'Безопасность':['🔒','📹','🚪'],'Мультимедиа':['🔊','📻','📺']};
 function showDebug(m){var b=$('debugBanner');if(b){b.style.display='block';b.textContent=m;}}
 window.addEventListener('error',function(e){showDebug('JS: '+e.message+' ('+e.lineno+')');});
-function esc(s){return(s==null)?'':String(s).replace(/&/g,'&').replace(/"/g,'"').replace(/</g,'<').replace(/>/g,'>');}
+function esc(s){return(s==null)?'':String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#039;');}
 function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split(',');}
 function gv(id){return $(id).value;}
 function sv(id,v){$(id).value=v;}

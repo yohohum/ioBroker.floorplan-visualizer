@@ -89,7 +89,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
@@ -121,7 +121,7 @@ jobs:
       - name: Publish to npm (Trusted Publishing)
         uses: ioBroker/testing-action-deploy@v1
         with:
-          node-version: '20'
+          node-version: '22'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create GitHub Release

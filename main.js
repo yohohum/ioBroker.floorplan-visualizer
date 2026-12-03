@@ -409,8 +409,8 @@ class FloorplanVisualizer extends utils.Adapter {
             return next();
         }
 
-        // Debug logging for token mismatch
-        this.log.debug(`Token mismatch - received: ${token?.substring(0, 8)}..., expected: ${this.adminApiToken?.substring(0, 8)}...`);
+        // Debug logging for token mismatch (no token material is ever written to logs)
+        this.log.debug('Admin API authentication failed: invalid token');
         
         this.log.warn(`Unauthorized admin API access from ${req.ip}: ${req.method} ${req.path}`);
         return res.status(401).json({ error: 'Unauthorized' });
@@ -2089,6 +2089,33 @@ class FloorplanVisualizer extends utils.Adapter {
         app.get('/icons-mfd-png/:name', iconHandler);
 
         // Static file serving for presentation
+        // Uploaded plans and user icons are served from the same upload directory as the admin app.
+        // express.static resolves requests within the upload directory only (path traversal safe),
+        // but follows symlinks, so we additionally reject any symlinked path to prevent escaping
+        // the upload directory. No arbitrary filesystem access is exposed.
+        app.use('/uploads', (req, res, next) => {
+            const relative = req.path.slice('/uploads'.length).replace(/^\/+/, '').replace(/\\/g, '/');
+            const target = path.resolve(self.uploadDir, relative === '' ? '.' : relative);
+            const uploadRoot = path.resolve(self.uploadDir);
+            if (target !== uploadRoot && !target.startsWith(uploadRoot + path.sep)) {
+                return res.status(404).send('Not found');
+            }
+            try {
+                let cursor = uploadRoot;
+                const parts = path.relative(uploadRoot, target).split(path.sep);
+                for (const part of parts) {
+                    if (!part) continue;
+                    cursor = path.join(cursor, part);
+                    const stat = fs.lstatSync(cursor);
+                    if (stat.isSymbolicLink()) {
+                        return res.status(404).send('Not found');
+                    }
+                }
+            } catch (e) {
+                if (e.code !== 'ENOENT') return res.status(404).send('Not found');
+            }
+            next();
+        }, express.static(self.uploadDir, { maxAge: 0 }));
         app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
 
         // Favicon
