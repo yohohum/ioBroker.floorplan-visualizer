@@ -168,6 +168,174 @@ describe('ConfigValidator', function () {
             assert.isTrue(result.errors.some(e => e.path === 'backdropRadius'));
         });
 
+        it('should accept backdropRadius 0', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 0;
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept backdropRadius 100', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 100;
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject backdropRadius 101', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 101;
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'backdropRadius'));
+        });
+
+        it('should reject backdropRadius 200', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 200;
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path === 'backdropRadius'));
+        });
+
+        it('should accept device coordinates x=0 and y=0', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 0,
+                        y: 0
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept device coordinates x=100 and y=100', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 100,
+                        y: 100
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject device coordinates outside 0-100', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: -1,
+                        y: 50
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.x')));
+        });
+
+        it('should reject icon url with javascript scheme', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: 'javascript:alert(1)' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.value') && e.message.includes('URL')));
+        });
+
+        it('should reject icon url with data:text/html scheme', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: 'data:text/html,<script>alert(1)</script>' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.value') && e.message.includes('URL')));
+        });
+
+        it('should accept icon url with /uploads/ path', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/uploads/floor1.png' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject MFD icon name with quotes and JavaScript', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'mfd', value: 'light";alert(1);' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.value') && e.message.includes('MFD')));
+        });
+
+        it('should accept safe MFD icon name', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'mfd', value: 'light' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
         it('should reject invalid floor id', function () {
             const config = getDefaultConfig();
             config.floors.push({
@@ -304,6 +472,83 @@ describe('ConfigValidator', function () {
             config.backdropRadius = -1;
             const result = sanitizeConfig(config);
             assert.equal(result.backdropRadius, 16);
+        });
+
+        it('should sanitize backdropRadius 200 to 16', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 200;
+            const result = sanitizeConfig(config);
+            assert.equal(result.backdropRadius, 16);
+        });
+
+        it('should sanitize backdropRadius 101 to 16', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 101;
+            const result = sanitizeConfig(config);
+            assert.equal(result.backdropRadius, 16);
+        });
+
+        it('should sanitize backdropRadius null to 16', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = null;
+            const result = sanitizeConfig(config);
+            assert.equal(result.backdropRadius, 16);
+        });
+
+        it('should sanitize backdropRadius undefined to 16', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = undefined;
+            const result = sanitizeConfig(config);
+            assert.equal(result.backdropRadius, 16);
+        });
+
+        it('should sanitize backdropRadius string to 16', function () {
+            const config = getDefaultConfig();
+            config.backdropRadius = 'not-a-number';
+            const result = sanitizeConfig(config);
+            assert.equal(result.backdropRadius, 16);
+        });
+
+        it('should sanitize icon url with javascript scheme to empty value', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: 'javascript:alert(1)' },
+                layers: [],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            assert.equal(result.floors[0].icon.kind, 'url');
+            assert.equal(result.floors[0].icon.value, '');
+        });
+
+        it('should sanitize icon url with data:text/html scheme to empty value', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: 'data:text/html,<script>alert(1)</script>' },
+                layers: [],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            assert.equal(result.floors[0].icon.kind, 'url');
+            assert.equal(result.floors[0].icon.value, '');
+        });
+
+        it('should sanitize MFD icon with unsafe name to empty value', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'mfd', value: 'light";alert(1);' },
+                layers: [],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            assert.equal(result.floors[0].icon.kind, 'mfd');
+            assert.equal(result.floors[0].icon.value, '');
         });
 
         it('should sanitize floor with missing fields', function () {

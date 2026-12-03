@@ -1786,7 +1786,7 @@ class FloorplanVisualizer extends utils.Adapter {
             // Only include fields actually used by presentation frontend
             screenBg: typeof config.screenBg === 'string' ? config.screenBg : '#f7f9fc',
             planBg: typeof config.planBg === 'string' ? config.planBg : '#2a2f36',
-            backdropRadius: Number.isInteger(config.backdropRadius) && config.backdropRadius >= 0 && config.backdropRadius <= 200 ? config.backdropRadius : 16,
+            backdropRadius: Number.isInteger(config.backdropRadius) && config.backdropRadius >= 0 && config.backdropRadius <= 100 ? config.backdropRadius : 16,
             scaleMode: ['height', 'width', 'none'].includes(config.scaleMode) ? config.scaleMode : 'height',
             floorBar: config.floorBar && typeof config.floorBar === 'object' ? {
                 height: Number.isInteger(config.floorBar.height) && config.floorBar.height >= 1 && config.floorBar.height <= 500 ? config.floorBar.height : 40,
