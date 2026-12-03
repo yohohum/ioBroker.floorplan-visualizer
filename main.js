@@ -130,46 +130,51 @@ class FloorplanVisualizer extends utils.Adapter {
     async onReady() {
         this.log.info(`Starting ${this.namespace} v${this.version}`);
 
-        // Ensure config state exists
-        await this.ensureConfigState();
-
-        // Initialize directories
-        this.uploadDir = this.getUploadDir();
-        this.iconsDir = this.findIconsDir();
-
-        // Detect web adapter port
-        await this.detectWebAdapter();
-
-        // Generate or load admin API token
-        await this.initAdminApiToken();
-
-        // Generate or load session secret for admin authentication
-        await this.initSessionSecret();
-
-        // Load current config and build allowed state IDs for presentation
-        await this.loadConfigAndBuildAllowlist();
-
-        // Validate and normalize config
-        this.validateAndNormalizeConfig();
-
-        // Start HTTP servers with separate apps and rollback on failure
         try {
-            await this.startServer(this.config.adminPort, 'admin');
+            // Ensure config state exists and is valid
+            await this.ensureConfigState();
+
+            // Initialize directories
+            this.uploadDir = this.getUploadDir();
+            this.iconsDir = this.findIconsDir();
+
+            // Detect web adapter port
+            await this.detectWebAdapter();
+
+            // Generate or load admin API token
+            await this.initAdminApiToken();
+
+            // Generate or load session secret for admin authentication
+            await this.initSessionSecret();
+
+            // Load current config and build allowed state IDs for presentation
+            await this.loadConfigAndBuildAllowlist();
+
+            // Validate and normalize config
+            this.validateAndNormalizeConfig();
+
+            // Start HTTP servers with separate apps and rollback on failure
             try {
-                await this.startServer(this.config.presentationPort, 'presentation');
+                await this.startServer(this.config.adminPort, 'admin');
+                try {
+                    await this.startServer(this.config.presentationPort, 'presentation');
+                } catch (e) {
+                    // Rollback: close admin server if presentation failed
+                    this.log.error(`Presentation server failed to start, rolling back admin server: ${e.message}`);
+                    await this.closeServer(this.adminServer, 'admin');
+                    this.adminServer = null;
+                    throw e;
+                }
             } catch (e) {
-                // Rollback: close admin server if presentation failed
-                this.log.error(`Presentation server failed to start, rolling back admin server: ${e.message}`);
-                await this.closeServer(this.adminServer, 'admin');
-                this.adminServer = null;
+                this.log.error(`Failed to start servers: ${e.message}`);
                 throw e;
             }
+
+            this.log.info('Adapter started successfully');
         } catch (e) {
-            this.log.error(`Failed to start servers: ${e.message}`);
+            this.log.error(`Adapter startup failed: ${e.message}`);
             throw e;
         }
-
-        this.log.info('Adapter started successfully');
     }
 
     /**
@@ -244,15 +249,15 @@ class FloorplanVisualizer extends utils.Adapter {
             throw new Error(`Invalid config JSON: ${e.message}`);
         }
 
-        // Validate config structure
-        const validation = validateConfig(parsed);
+        // Sanitize first to fix invalid fields, then validate
+        const sanitized = sanitizeConfig(parsed);
+        const validation = validateConfig(sanitized);
         if (!validation.isValid()) {
             const errorMsg = validation.errors.map(e => `${e.path}: ${e.message}`).join('; ');
             throw new Error(`Config validation failed: ${errorMsg}`);
         }
 
-        // Sanitize config to ensure valid structure
-        this.currentConfig = sanitizeConfig(parsed);
+        this.currentConfig = sanitized;
         this.buildPresentationAllowlist(this.currentConfig);
     }
 
@@ -503,6 +508,7 @@ class FloorplanVisualizer extends utils.Adapter {
 
     /**
      * Ensure config state exists with default structure
+     * Migrates invalid configs to valid ones via sanitization loop
      */
     async ensureConfigState() {
         const defaultConfig = getDefaultConfig();
@@ -524,23 +530,68 @@ class FloorplanVisualizer extends utils.Adapter {
         if (!existing || !existing.val) {
             await this.setStateAsync('config', { val: JSON.stringify(defaultConfig), ack: true });
             this.log.debug('Created default configuration');
-        } else {
-            // Validate and sanitize existing config
-            try {
-                const parsed = JSON.parse(existing.val);
-                const validation = validateConfig(parsed);
-                if (!validation.isValid()) {
-                    this.log.warn(`Existing config has validation errors: ${JSON.stringify(validation.errors)}`);
-                    // Sanitize and save corrected config
-                    const sanitized = sanitizeConfig(parsed);
-                    await this.setStateAsync('config', { val: JSON.stringify(sanitized), ack: true });
-                    this.log.info('Configuration sanitized and saved');
-                }
-            } catch (e) {
-                this.log.warn(`Could not parse existing config, recreating: ${e.message}`);
-                await this.setStateAsync('config', { val: JSON.stringify(defaultConfig), ack: true });
+            return;
+        }
+
+        // Migrate invalid config: sanitize + re-validate until valid or no changes
+        let parsed;
+        try {
+            parsed = JSON.parse(existing.val);
+        } catch (e) {
+            this.log.warn(`Could not parse existing config JSON, recreating default: ${e.message}`);
+            await this.setStateAsync('config', { val: JSON.stringify(defaultConfig), ack: true });
+            return;
+        }
+
+        // Idempotent migration: sanitize then validate, repeat if changes were made
+        let current = parsed;
+        let changed = true;
+        let iteration = 0;
+        const maxIterations = 10; // Prevent infinite loops
+
+        while (changed && iteration < maxIterations) {
+            changed = false;
+            iteration++;
+
+            // Validate current config
+            const validation = validateConfig(current);
+            if (validation.isValid()) {
+                this.currentConfig = current;
+                this.buildPresentationAllowlist(current);
+                return;
+            }
+
+            // Sanitize invalid fields
+            const sanitized = sanitizeConfig(current);
+
+            // Check if sanitization changed anything
+            const sanitizedJson = JSON.stringify(sanitized);
+            const currentJson = JSON.stringify(current);
+            if (sanitizedJson !== currentJson) {
+                changed = true;
+                current = sanitized;
+            } else {
+                // Sanitizer made no changes but config is still invalid
+                // Log specific validation errors and save sanitized version anyway
+                this.log.warn(`Config validation errors after sanitization: ${validation.errors.map(e => `${e.path}: ${e.message}`).join('; ')}`);
+                await this.setStateAsync('config', { val: JSON.stringify(sanitized), ack: true });
+                this.currentConfig = sanitized;
+                this.buildPresentationAllowlist(sanitized);
+                return;
             }
         }
+
+        if (iteration >= maxIterations) {
+            this.log.warn('Config sanitization reached max iterations, saving last sanitized version');
+            await this.setStateAsync('config', { val: JSON.stringify(current), ack: true });
+            this.currentConfig = current;
+            this.buildPresentationAllowlist(current);
+            return;
+        }
+
+        // Save the sanitized config
+        await this.setStateAsync('config', { val: JSON.stringify(current), ack: true });
+        this.log.info('Configuration migrated and saved successfully');
     }
 
     /**
@@ -1161,12 +1212,25 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // Generate new secure token
         this.adminApiToken = crypto.randomBytes(32).toString('hex');
-        // Update native config with the new token
+        // Update native config with the new token - preserve all existing object fields including type
+        const adapterObj = await this.getForeignObjectAsync(`${this.namespace}`);
         const newConfig = { ...this.config, adminApiToken: this.adminApiToken };
-        await this.setForeignObjectAsync(`${this.namespace}`, {
-            ...(await this.getForeignObjectAsync(`${this.namespace}`)),
-            native: newConfig
-        });
+        if (adapterObj) {
+            await this.setForeignObjectAsync(`${this.namespace}`, {
+                ...adapterObj,
+                native: newConfig
+            });
+        } else {
+            await this.setForeignObjectAsync(`${this.namespace}`, {
+                type: 'adapter',
+                common: {
+                    name: this.name,
+                    version: this.version,
+                    title: 'Floor Plan Visualizer'
+                },
+                native: newConfig
+            });
+        }
         this.config = newConfig;
         this.log.info('Generated new admin API token');
     }
@@ -1182,12 +1246,25 @@ class FloorplanVisualizer extends utils.Adapter {
         } else {
             // Generate new secure session secret
             this.sessionSecret = crypto.randomBytes(32).toString('hex');
-            // Update native config with the new secret
+            // Update native config with the new secret - preserve all existing object fields including type
+            const adapterObj = await this.getForeignObjectAsync(`${this.namespace}`);
             const newConfig = { ...this.config, sessionSecret: this.sessionSecret };
-            await this.setForeignObjectAsync(`${this.namespace}`, {
-                ...(await this.getForeignObjectAsync(`${this.namespace}`)),
-                native: newConfig
-            });
+            if (adapterObj) {
+                await this.setForeignObjectAsync(`${this.namespace}`, {
+                    ...adapterObj,
+                    native: newConfig
+                });
+            } else {
+                await this.setForeignObjectAsync(`${this.namespace}`, {
+                    type: 'adapter',
+                    common: {
+                        name: this.name,
+                        version: this.version,
+                        title: 'Floor Plan Visualizer'
+                    },
+                    native: newConfig
+                });
+            }
             this.config = newConfig;
             this.log.info('Generated new session secret');
         }
