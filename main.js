@@ -1186,15 +1186,15 @@ class FloorplanVisualizer extends utils.Adapter {
         // Generate new secure token
         this.adminApiToken = crypto.randomBytes(32).toString('hex');
         // Update native config with the new token - preserve all existing object fields including type
-        const adapterObj = await this.getForeignObjectAsync(`${this.namespace}`);
+        const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
         const newConfig = { ...this.config, adminApiToken: this.adminApiToken };
         if (adapterObj) {
-            await this.setForeignObjectAsync(`${this.namespace}`, {
+            await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
                 ...adapterObj,
                 native: newConfig
             });
         } else {
-            await this.setForeignObjectAsync(`${this.namespace}`, {
+            await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
                 type: 'adapter',
                 common: {
                     name: this.name,
@@ -1220,15 +1220,15 @@ class FloorplanVisualizer extends utils.Adapter {
             // Generate new secure session secret
             this.sessionSecret = crypto.randomBytes(32).toString('hex');
             // Update native config with the new secret - preserve all existing object fields including type
-            const adapterObj = await this.getForeignObjectAsync(`${this.namespace}`);
+            const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
             const newConfig = { ...this.config, sessionSecret: this.sessionSecret };
             if (adapterObj) {
-                await this.setForeignObjectAsync(`${this.namespace}`, {
+                await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
                     ...adapterObj,
                     native: newConfig
                 });
             } else {
-                await this.setForeignObjectAsync(`${this.namespace}`, {
+                await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
                     type: 'adapter',
                     common: {
                         name: this.name,

@@ -52,7 +52,7 @@ tests.integration(adapterDir, {
                 // Set a known admin API token in the adapter object native config before starting.
                 // The adapter reads this token during initAdminApiToken and reuses it on restart.
                 const testToken = 'test-admin-token-123456789012345678901234';
-                await harness.objects.setObjectAsync('floorplan-visualizer.0', {
+                await harness.objects.setObjectAsync('system.adapter.floorplan-visualizer.0', {
                     type: 'adapter',
                     common: {
                         name: 'floorplan-visualizer',
