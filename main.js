@@ -1522,8 +1522,8 @@ class FloorplanVisualizer extends utils.Adapter {
         };
         app.get('/icons-mfd-png/:name', iconHandler);
 
-        // Static file serving
-        app.use('/uploads', express.static(this.uploadDir, { maxAge: 0 }));
+        // Static file serving - authenticated access only
+        app.use('/uploads', self.requireAdminAuth.bind(self), express.static(this.uploadDir, { maxAge: 0 }));
         app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
 
         // Favicon
