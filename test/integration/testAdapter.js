@@ -598,4 +598,4 @@ tests.integration(adapterDir, {
                 // (log output checking would require capturing logger output)
             });
         });
-    }
+});
