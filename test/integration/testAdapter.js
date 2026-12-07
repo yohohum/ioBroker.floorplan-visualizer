@@ -246,6 +246,11 @@ tests.integration(adapterDir, {
                 return { Authorization: `Bearer ${token}` };
             }
 
+            function getAdapterUploadDir() {
+                const dataDir = path.resolve(harness.testDir, 'iobroker-data');
+                return path.join(dataDir, 'floorplan-visualizer.0', 'uploads');
+            }
+
             it('should allow authorized config GET with real token', async function () {
                 this.timeout(40000);
                 const axios = require('axios');
@@ -349,12 +354,19 @@ tests.integration(adapterDir, {
                     );
                     throw new Error(`Expected ${expectedStatus} for ${label}, but request succeeded`);
                 } catch (e) {
-                    errorCaught = true;
                     const response = e.response;
-                    assert.exists(response, `Should have response for ${label}`);
+                    assert.exists(response, `Expected HTTP error response for ${label}, got network error instead`);
                     assert.equal(response.status, expectedStatus, `Expected ${expectedStatus} for ${label}`);
+                    errorCaught = true;
                 }
                 assert.isTrue(errorCaught, `Request should have failed for ${label}`);
+            }
+
+            function assertNoUploadedFile(filename, label) {
+                const uploadDir = getAdapterUploadDir();
+                assert.isString(uploadDir, `uploadDir should be available for file side-effect check: ${label}`);
+                const filePath = path.join(uploadDir, filename);
+                assert.isFalse(fs.existsSync(filePath), `No file side effect expected for ${label}: ${filename}`);
             }
 
             it('should reject path traversal filename on upload', async function () {
@@ -366,6 +378,10 @@ tests.integration(adapterDir, {
                     400,
                     'path traversal filename'
                 );
+                const uploadDir = getAdapterUploadDir();
+                assert.isString(uploadDir, 'uploadDir should be available for path traversal check');
+                const traversalTarget = path.resolve(uploadDir, '../outside.png');
+                assert.isFalse(fs.existsSync(traversalTarget), 'Path traversal file outside.png must not exist outside upload directory');
             });
 
             it('should reject invalid base64 on upload', async function () {
@@ -375,6 +391,7 @@ tests.integration(adapterDir, {
                     400,
                     'invalid base64'
                 );
+                assertNoUploadedFile('test_invalid_base64.png', 'invalid base64');
             });
 
             it('should reject PNG content with mismatched jpg extension', async function () {
@@ -386,6 +403,7 @@ tests.integration(adapterDir, {
                     400,
                     'PNG content with jpg extension'
                 );
+                assertNoUploadedFile('test_invalid.jpg', 'PNG content with jpg extension');
             });
 
             it('should reject unsupported file format on upload', async function () {
@@ -397,6 +415,7 @@ tests.integration(adapterDir, {
                     400,
                     'unsupported file format'
                 );
+                assertNoUploadedFile('test_invalid.png', 'unsupported file format');
             });
 
             it('should reject re-upload of existing file', async function () {
@@ -408,6 +427,12 @@ tests.integration(adapterDir, {
                 const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
 
+                // Read original file content before re-upload attempt
+                const uploadDir = getAdapterUploadDir();
+                assert.isString(uploadDir, 'uploadDir should be available for file integrity check');
+                const originalFilePath = path.join(uploadDir, 'test_floor.png');
+                const originalContent = fs.readFileSync(originalFilePath);
+
                 let errorCaught = false;
                 try {
                     await axios.post('http://127.0.0.1:8083/api/upload',
@@ -416,22 +441,19 @@ tests.integration(adapterDir, {
                     );
                     throw new Error('Expected 409 for re-upload of existing file, but request succeeded');
                 } catch (e) {
-                    errorCaught = true;
                     const response = e.response;
                     assert.exists(response, 'Should have response for re-upload');
                     assert.equal(response.status, 409, 'Expected 409 for re-upload of existing file');
+                    errorCaught = true;
                 }
                 assert.isTrue(errorCaught, 'Re-upload request should have failed');
 
-                // Verify original file still intact
-                const response = await axios.get('http://127.0.0.1:8083/uploads/test_floor.png', {
-                    timeout: 10000,
-                    responseType: 'arraybuffer',
-                    headers: authHeaders(TEST_ADMIN_TOKEN)
-                });
-                assert.equal(response.status, 200, 'Original file should still be served');
-                assert.equal(response.headers['content-type'], 'image/png', 'Original file content type should be image/png');
-                assert.isTrue(Buffer.isBuffer(response.data), 'Original file data should be a buffer');
+                // Verify original file content is unchanged byte-by-byte
+                const finalContent = fs.readFileSync(originalFilePath);
+                assert.equal(finalContent.length, originalContent.length, 'Original file size must not change after rejected re-upload');
+                for (let i = 0; i < originalContent.length; i++) {
+                    assert.equal(finalContent[i], originalContent[i], `Original file byte ${i} must not change after rejected re-upload`);
+                }
             });
 
             it('should reject upload without filename', async function () {
@@ -452,6 +474,7 @@ tests.integration(adapterDir, {
                     400,
                     'missing base64Data'
                 );
+                assertNoUploadedFile('test_no_base64.png', 'missing base64Data');
             });
 
             it('should reject upload with empty values', async function () {
