@@ -117,6 +117,7 @@ tests.integration(adapterDir, {
                 assert.equal(TEST_ADMIN_TOKEN, testToken, 'Token should match the value set in native config');
 
                 await harness.startAdapterAndWait();
+            });
 
             after(async function () {
                 this.timeout(10000);
@@ -598,4 +599,5 @@ tests.integration(adapterDir, {
                 // (log output checking would require capturing logger output)
             });
         });
+    }
 });
