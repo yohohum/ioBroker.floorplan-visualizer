@@ -251,6 +251,32 @@ tests.integration(adapterDir, {
                 return path.join(dataDir, 'floorplan-visualizer.0', 'uploads');
             }
 
+            function snapshotUploadDir() {
+                const uploadDir = getAdapterUploadDir();
+                const state = new Map();
+                if (fs.existsSync(uploadDir)) {
+                    for (const entry of fs.readdirSync(uploadDir)) {
+                        const filePath = path.join(uploadDir, entry);
+                        if (fs.statSync(filePath).isFile()) {
+                            state.set(entry, fs.readFileSync(filePath));
+                        }
+                    }
+                }
+                return state;
+            }
+
+            function assertUploadDirUnchanged(beforeState, label) {
+                const afterState = snapshotUploadDir();
+                assert.equal(afterState.size, beforeState.size, `Upload directory file count changed for ${label}`);
+                for (const [name, content] of beforeState) {
+                    assert.isTrue(afterState.has(name), `File ${name} was removed from upload directory for ${label}`);
+                    assert.deepEqual(afterState.get(name), content, `File ${name} was modified for ${label}`);
+                }
+                for (const [name] of afterState) {
+                    assert.isTrue(beforeState.has(name), `Unexpected new file ${name} appeared in upload directory for ${label}`);
+                }
+            }
+
             it('should allow authorized config GET with real token', async function () {
                 this.timeout(40000);
                 const axios = require('axios');
@@ -458,6 +484,7 @@ tests.integration(adapterDir, {
 
             it('should reject upload without filename', async function () {
                 this.timeout(30000);
+                const beforeState = snapshotUploadDir();
                 const png = makeTestPng();
                 const base64 = png.toString('base64');
                 await assertUploadRejected(
@@ -465,6 +492,7 @@ tests.integration(adapterDir, {
                     400,
                     'missing filename'
                 );
+                assertUploadDirUnchanged(beforeState, 'missing filename');
             });
 
             it('should reject upload without base64Data', async function () {
@@ -479,11 +507,13 @@ tests.integration(adapterDir, {
 
             it('should reject upload with empty values', async function () {
                 this.timeout(30000);
+                const beforeState = snapshotUploadDir();
                 await assertUploadRejected(
                     { filename: '', base64Data: '' },
                     400,
                     'empty values'
                 );
+                assertUploadDirUnchanged(beforeState, 'empty values');
             });
 
             it('should serve the uploaded file through the admin server', async function () {
