@@ -338,6 +338,131 @@ tests.integration(adapterDir, {
                 assert.equal(response.data.url, '/uploads/test_floor.png', 'Url should be /uploads/test_floor.png');
             });
 
+            async function assertUploadRejected(payload, expectedStatus, label) {
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+                let errorCaught = false;
+                try {
+                    await axios.post('http://127.0.0.1:8083/api/upload', payload,
+                        { timeout: 10000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    throw new Error(`Expected ${expectedStatus} for ${label}, but request succeeded`);
+                } catch (e) {
+                    errorCaught = true;
+                    const response = e.response;
+                    assert.exists(response, `Should have response for ${label}`);
+                    assert.equal(response.status, expectedStatus, `Expected ${expectedStatus} for ${label}`);
+                }
+                assert.isTrue(errorCaught, `Request should have failed for ${label}`);
+            }
+
+            it('should reject path traversal filename on upload', async function () {
+                this.timeout(30000);
+                const png = makeTestPng();
+                const base64 = png.toString('base64');
+                await assertUploadRejected(
+                    { filename: '../outside.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'path traversal filename'
+                );
+            });
+
+            it('should reject invalid base64 on upload', async function () {
+                this.timeout(30000);
+                await assertUploadRejected(
+                    { filename: 'test_invalid_base64.png', base64Data: '%%%INVALID_BASE64%%%' },
+                    400,
+                    'invalid base64'
+                );
+            });
+
+            it('should reject PNG content with mismatched jpg extension', async function () {
+                this.timeout(30000);
+                const png = makeTestPng();
+                const base64 = png.toString('base64');
+                await assertUploadRejected(
+                    { filename: 'test_invalid.jpg', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'PNG content with jpg extension'
+                );
+            });
+
+            it('should reject unsupported file format on upload', async function () {
+                this.timeout(30000);
+                const textContent = Buffer.from('this is not a valid image file');
+                const base64 = textContent.toString('base64');
+                await assertUploadRejected(
+                    { filename: 'test_invalid.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'unsupported file format'
+                );
+            });
+
+            it('should reject re-upload of existing file', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const png = makeTestPng();
+                const base64 = png.toString('base64');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                let errorCaught = false;
+                try {
+                    await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'test_floor.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 10000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    throw new Error('Expected 409 for re-upload of existing file, but request succeeded');
+                } catch (e) {
+                    errorCaught = true;
+                    const response = e.response;
+                    assert.exists(response, 'Should have response for re-upload');
+                    assert.equal(response.status, 409, 'Expected 409 for re-upload of existing file');
+                }
+                assert.isTrue(errorCaught, 'Re-upload request should have failed');
+
+                // Verify original file still intact
+                const response = await axios.get('http://127.0.0.1:8083/uploads/test_floor.png', {
+                    timeout: 10000,
+                    responseType: 'arraybuffer',
+                    headers: authHeaders(TEST_ADMIN_TOKEN)
+                });
+                assert.equal(response.status, 200, 'Original file should still be served');
+                assert.equal(response.headers['content-type'], 'image/png', 'Original file content type should be image/png');
+                assert.isTrue(Buffer.isBuffer(response.data), 'Original file data should be a buffer');
+            });
+
+            it('should reject upload without filename', async function () {
+                this.timeout(30000);
+                const png = makeTestPng();
+                const base64 = png.toString('base64');
+                await assertUploadRejected(
+                    { base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'missing filename'
+                );
+            });
+
+            it('should reject upload without base64Data', async function () {
+                this.timeout(30000);
+                await assertUploadRejected(
+                    { filename: 'test_no_base64.png' },
+                    400,
+                    'missing base64Data'
+                );
+            });
+
+            it('should reject upload with empty values', async function () {
+                this.timeout(30000);
+                await assertUploadRejected(
+                    { filename: '', base64Data: '' },
+                    400,
+                    'empty values'
+                );
+            });
+
             it('should serve the uploaded file through the admin server', async function () {
                 this.timeout(30000);
                 const axios = require('axios');
