@@ -1382,10 +1382,6 @@ class FloorplanVisualizer extends utils.Adapter {
             next();
         });
 
-        // Body parsers with size limits
-        app.use(express.json({ limit: '10mb' }));
-        app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-
         // Session middleware for admin authentication
         app.use(cookieParser());
         // Determine if we're in production (HTTPS) - check for X-Forwarded-Proto header or direct HTTPS
@@ -1497,40 +1493,11 @@ class FloorplanVisualizer extends utils.Adapter {
         // Admin auth required for all other endpoints
         app.use('/api', self.requireAdminAuth.bind(self));
 
-        // Icon proxy endpoint
-        const iconHandler = (req, res) => {
-            let name = path.basename(req.params.name);
-            if (!/\.(png|svg)$/i.test(name)) name += '.png';
-
-            res.setHeader('Cache-Control', 'no-cache');
-
-            if (self.iconsDir) {
-                const filePath = path.join(self.iconsDir, name);
-                if (fs.existsSync(filePath)) {
-                    res.setHeader('Content-Type', name.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
-                    fs.createReadStream(filePath).pipe(res);
-                } else {
-                    res.status(404).send('Not found');
-                }
-            } else {
-                http.get(`http://${self.webHost}:${self.webPort}/icons-mfd-png/${name}`, (r) => {
-                    res.setHeader('Content-Type', r.headers['content-type'] || 'image/png');
-                    res.status(r.statusCode);
-                    r.pipe(res);
-                }).on('error', () => res.status(500).send('Proxy error'));
-            }
-        };
-        app.get('/icons-mfd-png/:name', iconHandler);
-
-        // Static file serving - authenticated access only
-        app.use('/uploads', self.requireAdminAuth.bind(self), express.static(this.uploadDir, { maxAge: 0 }));
-        app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
-
-        // Favicon
-        app.get('/favicon.ico', (req, res) => res.status(204).end());
-
-        // Upload endpoint (admin only)
-        app.post('/api/upload', async (req, res) => {
+        // Upload endpoint (admin only) — separate JSON body parser with increased limit.
+        // Base64 encoding increases binary size by ~33%, so a 10 MiB file needs ~14 MB JSON body.
+        // Use a dedicated parser with higher limit only for /api/upload; other JSON API routes keep 10 MB.
+        const UPLOAD_JSON_BODY_LIMIT = '15mb';
+        app.post('/api/upload', express.json({ limit: UPLOAD_JSON_BODY_LIMIT }), express.urlencoded({ extended: true, limit: UPLOAD_JSON_BODY_LIMIT }), async (req, res) => {
             try {
                 const { filename, base64Data } = req.body;
                 if (!filename || !base64Data) {
@@ -1547,7 +1514,7 @@ class FloorplanVisualizer extends utils.Adapter {
                     return res.status(400).json({ error: 'Invalid base64 data' });
                 }
                 const data = Buffer.from(base64Part, 'base64');
-                // Limit file size to 10MB
+                // Limit file size to 10 MiB
                 if (data.length > 10 * 1024 * 1024) {
                     return res.status(400).json({ error: 'File too large (max 10MB)' });
                 }
@@ -1594,6 +1561,42 @@ class FloorplanVisualizer extends utils.Adapter {
                 res.status(500).json({ error: 'Upload failed' });
             }
         });
+
+        // Body parsers with size limits for all other JSON API routes (10 MB)
+        app.use(express.json({ limit: '10mb' }));
+        app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+        // Icon proxy endpoint
+        const iconHandler = (req, res) => {
+            let name = path.basename(req.params.name);
+            if (!/\.(png|svg)$/i.test(name)) name += '.png';
+
+            res.setHeader('Cache-Control', 'no-cache');
+
+            if (self.iconsDir) {
+                const filePath = path.join(self.iconsDir, name);
+                if (fs.existsSync(filePath)) {
+                    res.setHeader('Content-Type', name.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+                    fs.createReadStream(filePath).pipe(res);
+                } else {
+                    res.status(404).send('Not found');
+                }
+            } else {
+                http.get(`http://${self.webHost}:${self.webPort}/icons-mfd-png/${name}`, (r) => {
+                    res.setHeader('Content-Type', r.headers['content-type'] || 'image/png');
+                    res.status(r.statusCode);
+                    r.pipe(res);
+                }).on('error', () => res.status(500).send('Proxy error'));
+            }
+        };
+        app.get('/icons-mfd-png/:name', iconHandler);
+
+        // Static file serving - authenticated access only
+        app.use('/uploads', self.requireAdminAuth.bind(self), express.static(this.uploadDir, { maxAge: 0 }));
+        app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
+
+        // Favicon
+        app.get('/favicon.ico', (req, res) => res.status(204).end());
 
         // Config GET (admin only)
         app.get('/api/config', async (req, res) => {

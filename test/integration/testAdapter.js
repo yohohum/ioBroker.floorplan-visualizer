@@ -516,6 +516,149 @@ tests.integration(adapterDir, {
                 assertUploadDirUnchanged(beforeState, 'empty values');
             });
 
+            // === Upload size limit tests (10 MiB) ===
+            const TEN_MIB = 10 * 1024 * 1024;
+
+            function createValidPng(sizeBytes) {
+                // PNG signature (8 bytes)
+                const signature = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+                // IHDR chunk: 1x1 RGB image (25 bytes total)
+                const ihdrData = Buffer.alloc(13);
+                ihdrData.writeUInt32BE(1, 0);   // width = 1
+                ihdrData.writeUInt32BE(1, 4);   // height = 1
+                ihdrData[8] = 8;                // bit depth
+                ihdrData[9] = 2;                // color type: RGB
+                ihdrData[10] = 0;               // compression
+                ihdrData[11] = 0;               // filter
+                ihdrData[12] = 0;               // interlace
+
+                const ihdrLength = Buffer.alloc(4);
+                ihdrLength.writeUInt32BE(13, 0);
+                const ihdrType = Buffer.from('IHDR', 'ascii');
+                const ihdrCrc = Buffer.alloc(4); // placeholder CRC (not validated)
+                const ihdrChunk = Buffer.concat([ihdrLength, ihdrType, ihdrData, ihdrCrc]);
+
+                // IDAT chunk with padding to reach target size
+                const fixedOverhead = signature.length + ihdrChunk.length + 4 + 4 + 4 + 4 + 4 + 4; // sig + ihdr + idat(4 len + 4 type + 4 crc) + iend(4 len + 4 type + 4 crc)
+                const idatDataLength = sizeBytes - fixedOverhead;
+                const idatData = Buffer.alloc(idatDataLength);
+
+                const idatLength = Buffer.alloc(4);
+                idatLength.writeUInt32BE(idatDataLength, 0);
+                const idatType = Buffer.from('IDAT', 'ascii');
+                const idatCrc = Buffer.alloc(4); // placeholder CRC
+                const idatChunk = Buffer.concat([idatLength, idatType, idatData, idatCrc]);
+
+                // IEND chunk (12 bytes)
+                const iendLength = Buffer.alloc(4);
+                iendLength.writeUInt32BE(0, 0);
+                const iendType = Buffer.from('IEND', 'ascii');
+                const iendCrc = Buffer.alloc(4); // placeholder CRC
+                const iendChunk = Buffer.concat([iendLength, iendType, iendCrc]);
+
+                return Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+            }
+
+            it('should accept upload of file exactly 10 MiB', async function () {
+                this.timeout(60000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const png = createValidPng(TEN_MIB);
+                assert.equal(png.length, TEN_MIB, 'Test PNG should be exactly 10 MiB');
+                const base64 = png.toString('base64');
+
+                const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                    { filename: 'test_10mb.png', base64Data: `data:image/png;base64,${base64}` },
+                    { timeout: 60000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                );
+                assert.equal(response.status, 200, 'Upload of 10 MiB file should succeed');
+                assert.property(response.data, 'url', 'Upload should return url');
+                assert.equal(response.data.url, '/uploads/test_10mb.png', 'Url should be /uploads/test_10mb.png');
+
+                // Verify file exists and has correct size
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'test_10mb.png');
+                assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                const stat = fs.statSync(filePath);
+                assert.equal(stat.size, TEN_MIB, 'Saved file should be exactly 10 MiB');
+
+                // Verify content matches
+                const savedContent = fs.readFileSync(filePath);
+                assert.deepEqual(savedContent, png, 'Saved file content should match uploaded content');
+
+                // Cleanup
+                try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+            });
+
+            it('should reject upload of file 10 MiB + 1 byte', async function () {
+                this.timeout(60000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const png = createValidPng(TEN_MIB + 1);
+                assert.equal(png.length, TEN_MIB + 1, 'Test PNG should be exactly 10 MiB + 1 byte');
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'test_10mb_plus1.png');
+
+                // Ensure file doesn't exist before test
+                try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+
+                let errorCaught = false;
+                try {
+                    await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'test_10mb_plus1.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 60000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    throw new Error('Expected 400 for file over 10 MiB, but request succeeded');
+                } catch (e) {
+                    errorCaught = true;
+                    const response = e.response;
+                    assert.exists(response, 'Should have HTTP error response');
+                    assert.equal(response.status, 400, 'Expected 400 for oversized file');
+                    assert.property(response.data, 'error', 'Response should contain error message');
+                    assert.include(response.data.error, 'File too large', 'Error should mention file too large');
+                }
+                assert.isTrue(errorCaught, 'Request should have failed');
+
+                // Verify file was not created
+                assert.isFalse(fs.existsSync(filePath), 'Oversized file should not be created');
+            });
+
+            it('should preserve 10 MB body limit for other JSON API routes', async function () {
+                this.timeout(60000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                // Create a JSON body slightly over 10 MB (decimal) to test the global body parser limit
+                const overLimitSize = 11 * 1024 * 1024; // 11 MB > 10 MB limit
+                const largeBody = { padding: 'a'.repeat(overLimitSize) };
+
+                let errorCaught = false;
+                try {
+                    await axios.post('http://127.0.0.1:8083/api/config',
+                        largeBody,
+                        { timeout: 60000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    throw new Error('Expected error for oversized body on /api/config, but request succeeded');
+                } catch (e) {
+                    errorCaught = true;
+                    const response = e.response;
+                    assert.exists(response, 'Should have HTTP error response');
+                    assert.isAbove(response.status, 399, `Expected error status (>=400) for oversized body on other JSON API route, got ${response.status}`);
+                }
+                assert.isTrue(errorCaught, 'Request should have failed');
+            });
+
             it('should serve the uploaded file through the admin server', async function () {
                 this.timeout(30000);
                 const axios = require('axios');
