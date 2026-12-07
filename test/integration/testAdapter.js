@@ -347,11 +347,49 @@ tests.integration(adapterDir, {
 
                 const response = await axios.get('http://127.0.0.1:8083/uploads/test_floor.png', {
                     timeout: 10000,
-                    responseType: 'arraybuffer'
+                    responseType: 'arraybuffer',
+                    headers: authHeaders(TEST_ADMIN_TOKEN)
                 });
                 assert.equal(response.status, 200, 'Admin server should serve uploaded file');
                 assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
                 assert.isTrue(Buffer.isBuffer(response.data), 'Response data should be a buffer');
+            });
+
+            it('should reject serving uploaded file without authorization', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                try {
+                    await axios.get('http://127.0.0.1:8083/uploads/test_floor.png', { timeout: 5000 });
+                    throw new Error('Should have rejected unauthorized request');
+                } catch (e) {
+                    const response = e.response;
+                    assert.exists(response, 'Should have response');
+                    assert.equal(response.status, 401, 'Should reject serving uploaded file without token with 401');
+                }
+            });
+
+            it('should reject serving uploaded file with invalid token', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                try {
+                    await axios.get('http://127.0.0.1:8083/uploads/test_floor.png', {
+                        timeout: 5000,
+                        headers: authHeaders('invalid-token-000000000000000000000000')
+                    });
+                    throw new Error('Should have rejected invalid token');
+                } catch (e) {
+                    const response = e.response;
+                    assert.exists(response, 'Should have response');
+                    assert.equal(response.status, 401, 'Should reject serving uploaded file with invalid token with 401');
+                }
             });
 
             it('should serve the uploaded file through the presentation server', async function () {
