@@ -698,52 +698,149 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Validate PNG structure by checking for IHDR chunk and basic chunk structure
+     * CRC32 implementation (table-based, ISO 3309) used by PNG chunks.
+     * @param {Buffer} data - Input data
+     * @returns {number} Unsigned 32-bit CRC value
+     */
+    static crc32(data) {
+        const table = new Uint32Array(256);
+        for (let i = 0; i < 256; i++) {
+            let crc = i;
+            for (let j = 0; j < 8; j++) {
+                crc = (crc & 1) ? ((crc >>> 1) ^ 0xEDB88320) : (crc >>> 1);
+            }
+            table[i] = crc;
+        }
+        let crc = 0xFFFFFFFF;
+        for (let i = 0; i < data.length; i++) {
+            crc = (crc >>> 8) ^ table[(crc ^ data[i]) & 0xFF];
+        }
+        return (crc ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    /**
+     * Validate PNG structure by checking full chunk structure and CRC.
      * @param {Buffer} data - PNG file data
      * @returns {boolean}
      */
     validatePngStructure(data) {
-        // PNG signature is 8 bytes, first chunk starts at offset 8
-        // IHDR chunk must be first chunk
-        if (data.length < 33) { // 8 signature + 4 length + 4 type + 13 data + 4 CRC = 33 minimum
+        const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        const MAX_DIMENSION = 16384;
+        const MAX_PIXELS = 40000000;
+
+        // 1. Check full PNG signature (8 bytes)
+        if (data.length < 8 || !data.subarray(0, 8).equals(PNG_SIGNATURE)) {
             return false;
         }
 
-        // Check first chunk is IHDR
-        const chunkLength = data.readUInt32BE(8);
-        const chunkType = data.toString('ascii', 12, 16);
+        let offset = 8;
+        let foundIhdr = false;
+        let foundIdat = false;
+        let foundIend = false;
 
-        if (chunkType !== 'IHDR') {
+        while (offset < data.length) {
+            // 2. Read chunk length (4 bytes) with bounds check
+            if (offset + 4 > data.length) {
+                return false;
+            }
+            const chunkLength = data.readUInt32BE(offset);
+            offset += 4;
+
+            // 3. Read chunk type (4 bytes) with bounds check
+            if (offset + 4 > data.length) {
+                return false;
+            }
+            const chunkType = data.subarray(offset, offset + 4).toString('ascii');
+            offset += 4;
+
+            // 4. Read chunk data with bounds check
+            if (offset + chunkLength > data.length) {
+                return false;
+            }
+            const chunkData = data.subarray(offset, offset + chunkLength);
+            offset += chunkLength;
+
+            // 5. Read and verify CRC (4 bytes) with bounds check
+            if (offset + 4 > data.length) {
+                return false;
+            }
+            const expectedCrc = data.readUInt32BE(offset);
+            offset += 4;
+
+            // 6. Verify CRC covers type + data
+            const typeBuf = Buffer.from(chunkType, 'ascii');
+            const crcInput = Buffer.concat([typeBuf, chunkData]);
+            const actualCrc = FloorplanVisualizer.crc32(crcInput) >>> 0;
+            if (actualCrc !== expectedCrc) {
+                return false;
+            }
+
+            // 7. Track required chunks and validate order
+            if (chunkType === 'IHDR') {
+                if (foundIhdr || foundIdat || foundIend) {
+                    return false;
+                }
+                if (chunkLength !== 13) {
+                    return false;
+                }
+                foundIhdr = true;
+
+                // Validate IHDR parameters
+                const width = chunkData.readUInt32BE(0);
+                const height = chunkData.readUInt32BE(4);
+                const bitDepth = chunkData[8];
+                const colorType = chunkData[9];
+                const compressionMethod = chunkData[10];
+                const filterMethod = chunkData[11];
+                const interlaceMethod = chunkData[12];
+
+                if (width === 0 || height === 0) {
+                    return false;
+                }
+                if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                    return false;
+                }
+                // Check pixel area safely
+                if (width > 0 && height > 0 && Math.floor(width * height) > MAX_PIXELS) {
+                    return false;
+                }
+                // Validate bit depth / color type combinations per PNG spec
+                if (!this.isValidPngBitDepthColorType(bitDepth, colorType)) {
+                    return false;
+                }
+                if (compressionMethod !== 0) {
+                    return false;
+                }
+                if (filterMethod !== 0) {
+                    return false;
+                }
+                if (interlaceMethod !== 0 && interlaceMethod !== 1) {
+                    return false;
+                }
+            } else if (chunkType === 'IDAT') {
+                if (!foundIhdr || foundIend) {
+                    return false;
+                }
+                foundIdat = true;
+            } else if (chunkType === 'IEND') {
+                if (!foundIdat) {
+                    return false;
+                }
+                if (chunkLength !== 0) {
+                    return false;
+                }
+                foundIend = true;
+                break;
+            }
+            // Unknown chunks are skipped
+        }
+
+        if (!foundIhdr || !foundIdat || !foundIend) {
             return false;
         }
 
-        // IHDR data should be 13 bytes
-        if (chunkLength !== 13) {
-            return false;
-        }
-
-        // Basic validation: width and height should be > 0
-        const width = data.readUInt32BE(16);
-        const height = data.readUInt32BE(20);
-        if (width === 0 || height === 0) {
-            return false;
-        }
-
-        // Reasonable size limits to prevent decompression bombs
-        const MAX_DIMENSION = 32768;
-        if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-            return false;
-        }
-
-        // Verify the file ends with IEND chunk
-        // Search for IEND from the end
-        const iendIndex = data.lastIndexOf(Buffer.from('IEND', 'ascii'));
-        if (iendIndex === -1 || iendIndex < 33) {
-            return false;
-        }
-
-        // IEND chunk should have length 0 and be near the end
-        if (iendIndex > data.length - 4) {
+        // No data after IEND
+        if (offset !== data.length) {
             return false;
         }
 
@@ -751,38 +848,81 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Validate JPEG structure by checking for proper markers
+     * Validate PNG bit depth / color type combination per PNG specification.
+     * @param {number} bitDepth
+     * @param {number} colorType
+     * @returns {boolean}
+     */
+    isValidPngBitDepthColorType(bitDepth, colorType) {
+        // Valid combinations per PNG spec:
+        // Color type 0 (grayscale): 1, 2, 4, 8, 16
+        // Color type 2 (RGB): 8, 16
+        // Color type 3 (indexed): 1, 2, 4, 8
+        // Color type 4 (grayscale + alpha): 8, 16
+        // Color type 6 (RGBA): 8, 16
+        if (colorType === 0) {
+            return [1, 2, 4, 8, 16].includes(bitDepth);
+        }
+        if (colorType === 2) {
+            return [8, 16].includes(bitDepth);
+        }
+        if (colorType === 3) {
+            return [1, 2, 4, 8].includes(bitDepth);
+        }
+        if (colorType === 4) {
+            return [8, 16].includes(bitDepth);
+        }
+        if (colorType === 6) {
+            return [8, 16].includes(bitDepth);
+        }
+        return false;
+    }
+
+    /**
+     * Validate JPEG structure by checking proper markers.
+     * Handles byte stuffing (FF 00), restart markers (FFD0-FFD7),
+     * and entropy-coded data after SOS.
      * @param {Buffer} data - JPEG file data
      * @returns {boolean}
      */
     validateJpegStructure(data) {
-        // JPEG must start with SOI marker (FF D8)
+        const MAX_DIMENSION = 16384;
+        const MAX_PIXELS = 40000000;
+        const MAX_MARKERS = 1000;
+
+        // 1. Check SOI marker (FF D8)
         if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
             return false;
         }
 
-        // Must end with EOI marker (FF D9)
-        if (data[data.length - 2] !== 0xff || data[data.length - 1] !== 0xd9) {
-            return false;
-        }
-
-        // Scan for valid markers and basic structure
         let offset = 2;
-        let foundSof = false; // Start of Frame marker
+        let foundSof = false;
+        let foundSos = false;
         let markerCount = 0;
 
-        while (offset < data.length - 2) {
+        while (offset < data.length - 1) {
+            // Safety: limit marker count to prevent infinite loops
+            markerCount++;
+            if (markerCount > MAX_MARKERS) {
+                return false;
+            }
+
+            // Find next marker: byte stuffing means FF 00 is not a marker
             if (data[offset] !== 0xff) {
-                // Not a marker, invalid JPEG
+                // Inside entropy-coded data (after SOS), skip byte
+                if (foundSos) {
+                    offset++;
+                    continue;
+                }
                 return false;
             }
 
             const marker = data[offset + 1];
-            markerCount++;
 
-            // Prevent infinite loops / excessive markers
-            if (markerCount > 100) {
-                return false;
+            // Skip byte-stuffed FF 00
+            if (marker === 0x00) {
+                offset += 2;
+                continue;
             }
 
             // Standalone markers (no length field)
@@ -791,8 +931,11 @@ class FloorplanVisualizer extends utils.Adapter {
                 continue;
             }
             if (marker === 0xd9) { // EOI
-                offset += 2;
-                break;
+                // EOI should be the last marker
+                if (offset + 2 !== data.length) {
+                    return false;
+                }
+                return foundSof && foundSos;
             }
             if (marker >= 0xd0 && marker <= 0xd7) { // RST0-RST7
                 offset += 2;
@@ -804,16 +947,18 @@ class FloorplanVisualizer extends utils.Adapter {
             }
 
             // Markers with length field
-            if (offset + 3 >= data.length) {
+            if (offset + 4 > data.length) {
                 return false;
             }
-
             const length = data.readUInt16BE(offset + 2);
             if (length < 2) {
                 return false;
             }
+            if (offset + 2 + length > data.length) {
+                return false;
+            }
 
-            // Check for SOF markers (Start of Frame) - baseline DCT
+            // Check for SOF markers (Start of Frame)
             if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
                 (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
                 foundSof = true;
@@ -821,31 +966,71 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (length < 8) {
                     return false;
                 }
-                // Check dimensions
-                if (offset + 6 < data.length) {
-                    const height = data.readUInt16BE(offset + 4);
-                    const width = data.readUInt16BE(offset + 6);
-                    if (width === 0 || height === 0) {
-                        return false;
-                    }
-                    const MAX_DIMENSION = 32768;
-                    if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
-                        return false;
-                    }
+                const height = data.readUInt16BE(offset + 5);
+                const width = data.readUInt16BE(offset + 7);
+                const numComponents = data[offset + 9];
+
+                if (width === 0 || height === 0) {
+                    return false;
                 }
+                if (width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                    return false;
+                }
+                // Check pixel area safely
+                if (width > 0 && height > 0 && Math.floor(width * height) > MAX_PIXELS) {
+                    return false;
+                }
+                if (numComponents < 1 || numComponents > 255) {
+                    return false;
+                }
+                // SOF data must contain at least 3 bytes per component + 6 header bytes
+                const expectedMinLength = 6 + 3 * numComponents;
+                if (length < expectedMinLength) {
+                    return false;
+                }
+            }
+
+            if (marker === 0xda) { // SOS
+                foundSos = true;
+                // After SOS, all remaining data is entropy-coded until EOI
+                // We don't parse scan data; just look for EOI
+                const sosDataLength = length;
+                const sosSegmentEnd = offset + 2 + sosDataLength;
+                if (sosSegmentEnd > data.length) {
+                    return false;
+                }
+                // Scan from end of SOS segment for EOI
+                let scanOffset = sosSegmentEnd;
+                while (scanOffset < data.length - 1) {
+                    if (data[scanOffset] === 0xff) {
+                        const nextMarker = data[scanOffset + 1];
+                        if (nextMarker === 0xd9) { // EOI
+                            if (scanOffset + 2 !== data.length) {
+                                return false;
+                            }
+                            return true;
+                        }
+                        if (nextMarker >= 0xd0 && nextMarker <= 0xd7) { // Restart marker
+                            scanOffset += 2;
+                            continue;
+                        }
+                        if (nextMarker === 0x00) { // Byte stuffing
+                            scanOffset += 2;
+                            continue;
+                        }
+                        // Any other marker after SOS before EOI is invalid in this context
+                        return false;
+                    }
+                    scanOffset++;
+                }
+                return false; // No EOI found after SOS
             }
 
             // Skip to next marker
             offset += 2 + length;
-
-            // Safety check
-            if (offset > data.length) {
-                return false;
-            }
         }
 
-        // Must have found at least one SOF marker
-        return foundSof;
+        return false;
     }
 
     /**

@@ -1181,6 +1181,769 @@ tests.integration(adapterDir, {
                 // Tokens exist and are stored in native config - that's what matters
                 // (log output checking would require capturing logger output)
             });
+
+            // === PNG/JPEG Validation Regression Tests ===
+            const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+            /**
+             * Build a minimal valid PNG buffer (1x1 RGB) for testing.
+             * Uses tEXt chunk for padding to arbitrary size.
+             */
+            function buildValidPng(width, height, bitDepth, colorType, compressionMethod, filterMethod, interlaceMethod) {
+                const zlib = require('zlib');
+                const signature = Buffer.from(PNG_SIGNATURE);
+
+                // IHDR
+                const ihdrData = Buffer.alloc(13);
+                ihdrData.writeUInt32BE(width, 0);
+                ihdrData.writeUInt32BE(height, 4);
+                ihdrData[8] = bitDepth;
+                ihdrData[9] = colorType;
+                ihdrData[10] = compressionMethod;
+                ihdrData[11] = filterMethod;
+                ihdrData[12] = interlaceMethod;
+                const ihdrContent = Buffer.concat([Buffer.from('IHDR', 'ascii'), ihdrData]);
+                const ihdrCrc = Buffer.alloc(4);
+                ihdrCrc.writeUInt32BE((globalThis.crc32 || require('crypto').createHash) ? 0 : 0, 0);
+                // Compute CRC manually
+                let crc = 0xFFFFFFFF;
+                const crcInput = Buffer.concat([Buffer.from('IHDR', 'ascii'), ihdrData]);
+                const table = new Uint32Array(256);
+                for (let i = 0; i < 256; i++) {
+                    let c = i;
+                    for (let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
+                    table[i] = c;
+                }
+                for (let i = 0; i < crcInput.length; i++) {
+                    crc = (crc >>> 8) ^ table[(crc ^ crcInput[i]) & 0xFF];
+                }
+                ihdrCrc.writeUInt32BE((crc ^ 0xFFFFFFFF) >>> 0, 0);
+                const ihdrLength = Buffer.alloc(4);
+                ihdrLength.writeUInt32BE(13, 0);
+                const ihdrChunk = Buffer.concat([ihdrLength, ihdrContent, ihdrCrc]);
+
+                // IDAT
+                const rawScanline = Buffer.alloc(width * 3 + 1);
+                rawScanline[0] = 0; // filter byte
+                const idatData = zlib.deflateSync(rawScanline);
+                const idatContent = Buffer.concat([Buffer.from('IDAT', 'ascii'), idatData]);
+                crc = 0xFFFFFFFF;
+                const idatCrcInput = Buffer.concat([Buffer.from('IDAT', 'ascii'), idatData]);
+                for (let i = 0; i < idatCrcInput.length; i++) {
+                    crc = (crc >>> 8) ^ table[(crc ^ idatCrcInput[i]) & 0xFF];
+                }
+                const idatCrc = Buffer.alloc(4);
+                idatCrc.writeUInt32BE((crc ^ 0xFFFFFFFF) >>> 0, 0);
+                const idatLength = Buffer.alloc(4);
+                idatLength.writeUInt32BE(idatData.length, 0);
+                const idatChunk = Buffer.concat([idatLength, idatContent, idatCrc]);
+
+                // IEND
+                const iendContent = Buffer.from('IEND', 'ascii');
+                crc = 0xFFFFFFFF;
+                const iendCrcInput = Buffer.concat([Buffer.from('IEND', 'ascii')]);
+                for (let i = 0; i < iendCrcInput.length; i++) {
+                    crc = (crc >>> 8) ^ table[(crc ^ iendCrcInput[i]) & 0xFF];
+                }
+                const iendCrc = Buffer.alloc(4);
+                iendCrc.writeUInt32BE((crc ^ 0xFFFFFFFF) >>> 0, 0);
+                const iendLength = Buffer.alloc(4);
+                iendLength.writeUInt32BE(0, 0);
+                const iendChunk = Buffer.concat([iendLength, iendContent, iendCrc]);
+
+                return Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+            }
+
+            async function assertUploadRejectedWithNoSideEffects(payload, expectedStatus, label, filename) {
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+                const beforeState = snapshotUploadDir();
+
+                let errorCaught = false;
+                try {
+                    await axios.post('http://127.0.0.1:8083/api/upload', payload,
+                        { timeout: 10000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    throw new Error(`Expected ${expectedStatus} for ${label}, but request succeeded`);
+                } catch (e) {
+                    const response = e.response;
+                    assert.exists(response, `Should have HTTP error response for ${label}`);
+                    assert.equal(response.status, expectedStatus, `Expected ${expectedStatus} for ${label}`);
+                    errorCaught = true;
+                }
+                assert.isTrue(errorCaught, `Request should have failed for ${label}`);
+
+                // Verify no side effects
+                assertUploadDirUnchanged(beforeState, label);
+
+                if (filename) {
+                    const uploadDir = getAdapterUploadDir();
+                    const filePath = path.join(uploadDir, filename);
+                    assert.isFalse(fs.existsSync(filePath), `File ${filename} should not exist after rejected upload`);
+                }
+            }
+
+            // === PNG rejection tests ===
+
+            it('should reject PNG with invalid signature', async function () {
+                this.timeout(30000);
+                const badPng = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), buildValidPng(1, 1, 8, 2, 0, 0, 0).subarray(8)]);
+                const base64 = badPng.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_sig.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid PNG signature',
+                    'bad_sig.png'
+                );
+            });
+
+            it('should reject PNG with corrupted IHDR CRC', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Corrupt the IHDR CRC (last 4 bytes of IHDR chunk)
+                const ihdrChunkEnd = 8 + 4 + 4 + 13 + 4; // sig + len + type + data + crc
+                const corrupted = Buffer.from(png);
+                corrupted[ihdrChunkEnd - 1] ^= 0xFF;
+                const base64 = corrupted.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_ihdr_crc.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'corrupted IHDR CRC',
+                    'bad_ihdr_crc.png'
+                );
+            });
+
+            it('should reject PNG with corrupted IDAT CRC', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Find and corrupt IDAT CRC
+                let offset = 8;
+                while (offset < png.length) {
+                    const chunkLength = png.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = png.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    offset += chunkLength;
+                    const crcOffset = offset;
+                    offset += 4;
+                    if (chunkType === 'IDAT') {
+                        const corrupted = Buffer.from(png);
+                        corrupted[crcOffset] ^= 0xFF;
+                        const base64 = corrupted.toString('base64');
+                        assertUploadRejectedWithNoSideEffects(
+                            { filename: 'bad_idat_crc.png', base64Data: `data:image/png;base64,${base64}` },
+                            400,
+                            'corrupted IDAT CRC',
+                            'bad_idat_crc.png'
+                        );
+                        return;
+                    }
+                }
+                assert.fail('IDAT chunk not found');
+            });
+
+            it('should reject PNG with corrupted IEND CRC', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Corrupt IEND CRC (last 4 bytes of file)
+                const corrupted = Buffer.from(png);
+                corrupted[corrupted.length - 1] ^= 0xFF;
+                const base64 = corrupted.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_iend_crc.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'corrupted IEND CRC',
+                    'bad_iend_crc.png'
+                );
+            });
+
+            it('should reject PNG with invalid IHDR length', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Corrupt IHDR length field (4 bytes after signature)
+                const corrupted = Buffer.from(png);
+                corrupted[8] = 0x00;
+                corrupted[9] = 0x00;
+                corrupted[10] = 0x00;
+                corrupted[11] = 0x0C; // wrong length (12 instead of 13)
+                const base64 = corrupted.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_ihdr_len.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid IHDR length',
+                    'bad_ihdr_len.png'
+                );
+            });
+
+            it('should reject PNG without IHDR', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Remove IHDR chunk: signature + IDAT + IEND
+                let offset = 8;
+                let idatStart = -1;
+                let idatEnd = -1;
+                let iendStart = -1;
+                while (offset < png.length) {
+                    const chunkLength = png.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = png.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    const chunkEnd = offset + chunkLength + 4; // data + crc
+                    if (chunkType === 'IDAT') {
+                        idatStart = offset - 8; // include length + type
+                        idatEnd = chunkEnd;
+                    }
+                    if (chunkType === 'IEND') {
+                        iendStart = offset - 8;
+                    }
+                    offset = chunkEnd;
+                }
+                const noIhdr = Buffer.concat([png.subarray(0, 8), png.subarray(idatStart, idatEnd), png.subarray(iendStart)]);
+                const base64 = noIhdr.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'no_ihdr.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'missing IHDR',
+                    'no_ihdr.png'
+                );
+            });
+
+            it('should reject PNG without IDAT', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Remove IDAT chunk
+                let offset = 8;
+                const parts = [];
+                while (offset < png.length) {
+                    const chunkLength = png.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = png.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    const chunkEnd = offset + chunkLength + 4;
+                    if (chunkType !== 'IDAT') {
+                        parts.push(png.subarray(offset - 8, chunkEnd));
+                    }
+                    offset = chunkEnd;
+                }
+                const noIdat = Buffer.concat(parts);
+                const base64 = noIdat.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'no_idat.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'missing IDAT',
+                    'no_idat.png'
+                );
+            });
+
+            it('should reject PNG without IEND', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Remove IEND chunk
+                let offset = 8;
+                const parts = [];
+                while (offset < png.length) {
+                    const chunkLength = png.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = png.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    const chunkEnd = offset + chunkLength + 4;
+                    if (chunkType !== 'IEND') {
+                        parts.push(png.subarray(offset - 8, chunkEnd));
+                    }
+                    offset = chunkEnd;
+                }
+                const noIend = Buffer.concat(parts);
+                const base64 = noIend.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'no_iend.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'missing IEND',
+                    'no_iend.png'
+                );
+            });
+
+            it('should reject PNG with truncated chunk', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Truncate the file in the middle of IDAT data
+                const truncated = png.subarray(0, png.length - 5);
+                const base64 = truncated.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'truncated.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'truncated chunk',
+                    'truncated.png'
+                );
+            });
+
+            it('should reject PNG with chunk length beyond buffer', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Corrupt IHDR length to claim more data than exists
+                const corrupted = Buffer.from(png);
+                corrupted.writeUInt32BE(0xFFFFFFFF, 8); // huge length
+                const base64 = corrupted.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'chunk_len_beyond.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'chunk length beyond buffer',
+                    'chunk_len_beyond.png'
+                );
+            });
+
+            it('should reject PNG with duplicate IHDR', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Duplicate IHDR chunk after the first one
+                let offset = 8;
+                let ihdrChunk = null;
+                while (offset < png.length) {
+                    const chunkLength = png.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = png.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    const chunkEnd = offset + chunkLength + 4;
+                    if (chunkType === 'IHDR') {
+                        ihdrChunk = png.subarray(offset - 8, chunkEnd);
+                        break;
+                    }
+                    offset = chunkEnd;
+                }
+                assert.isNotNull(ihdrChunk, 'IHDR chunk found for duplication test');
+                const dupIhdr = Buffer.concat([png.subarray(0, 8), ihdrChunk, png.subarray(8)]);
+                const base64 = dupIhdr.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'dup_ihdr.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'duplicate IHDR',
+                    'dup_ihdr.png'
+                );
+            });
+
+            it('should reject PNG with IDAT after IEND sequence break', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Reorder: signature + IHDR + IEND + IDAT
+                let offset = 8;
+                let ihdr = null, idat = null, iend = null;
+                while (offset < png.length) {
+                    const chunkLength = png.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = png.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    const chunkEnd = offset + chunkLength + 4;
+                    const chunk = png.subarray(offset - 8, chunkEnd);
+                    if (chunkType === 'IHDR') ihdr = chunk;
+                    else if (chunkType === 'IDAT') idat = chunk;
+                    else if (chunkType === 'IEND') iend = chunk;
+                    offset = chunkEnd;
+                }
+                const reordered = Buffer.concat([png.subarray(0, 8), ihdr, iend, idat]);
+                const base64 = reordered.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'idat_after_iend.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'IDAT after IEND',
+                    'idat_after_iend.png'
+                );
+            });
+
+            it('should reject PNG with data after IEND', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                const withExtra = Buffer.concat([png, Buffer.from([0x00, 0x00, 0x00, 0x00])]);
+                const base64 = withExtra.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'data_after_iend.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'data after IEND',
+                    'data_after_iend.png'
+                );
+            });
+
+            it('should reject PNG with zero width', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(0, 1, 8, 2, 0, 0, 0);
+                const base64 = png.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'zero_width.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'zero width',
+                    'zero_width.png'
+                );
+            });
+
+            it('should reject PNG with zero height', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 0, 8, 2, 0, 0, 0);
+                const base64 = png.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'zero_height.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'zero height',
+                    'zero_height.png'
+                );
+            });
+
+            it('should reject PNG with dimension exceeding 16384', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(16385, 1, 8, 2, 0, 0, 0);
+                const base64 = png.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'oversized_dim.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'dimension exceeding 16384',
+                    'oversized_dim.png'
+                );
+            });
+
+            it('should reject PNG with area exceeding 40 million pixels', async function () {
+                this.timeout(30000);
+                // 7000 x 7000 = 49M pixels > 40M
+                const png = buildValidPng(7000, 7000, 8, 2, 0, 0, 0);
+                const base64 = png.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'oversized_area.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'area exceeding 40M pixels',
+                    'oversized_area.png'
+                );
+            });
+
+            it('should reject PNG with invalid bit depth/color type', async function () {
+                this.timeout(30000);
+                // color type 2 (RGB) with bit depth 4 is invalid per PNG spec
+                const png = buildValidPng(1, 1, 4, 2, 0, 0, 0);
+                const base64 = png.toString('base64');
+                assertUploadRejectedWithNoSideEffects(
+                    { filename: 'invalid_bd_ct.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid bit depth/color type',
+                    'invalid_bd_ct.png'
+                );
+            });
+
+            // === PNG success tests ===
+
+            it('should accept valid baseline PNG', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_baseline.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_baseline.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid baseline PNG upload should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_baseline.png', 'Url should be /uploads/valid_baseline.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            // === JPEG helpers ===
+
+            function buildBaselineJpeg(width, height) {
+                // SOI
+                const soi = Buffer.from([0xFF, 0xD8]);
+                // SOF0: FF C0, length, precision, height, width, components
+                const sof0Data = Buffer.alloc(7);
+                sof0Data[0] = 8; // precision
+                sof0Data.writeUInt16BE(height, 1);
+                sof0Data.writeUInt16BE(width, 3);
+                sof0Data[5] = 1; // components
+                sof0Data[6] = 0x11; // component 1: H=1,V=1
+                const sof0Length = Buffer.alloc(2);
+                // Actually Ls includes itself: 2 + sof0Data.length
+                sof0Length.writeUInt16BE(2 + sof0Data.length, 0);
+                const sof0 = Buffer.concat([Buffer.from([0xFF, 0xC0]), sof0Length, sof0Data]);
+                // SOS: FF DA, length, num_components, component, Td/Ta, Ss, Se, Ah, Al
+                const sosData = Buffer.from([0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
+                const sosLength = Buffer.alloc(2);
+                sosLength.writeUInt16BE(2 + sosData.length, 0);
+                const sos = Buffer.concat([Buffer.from([0xFF, 0xDA]), sosLength, sosData]);
+                // EOI
+                const eoi = Buffer.from([0xFF, 0xD9]);
+                return Buffer.concat([soi, sof0, sos, eoi]);
+            }
+
+            function buildProgressiveJpeg(width, height) {
+                // SOI
+                const soi = Buffer.from([0xFF, 0xD8]);
+                // SOF2: FF C2, length, precision, height, width, components
+                const sof2Data = Buffer.alloc(7);
+                sof2Data[0] = 8; // precision
+                sof2Data.writeUInt16BE(height, 1);
+                sof2Data.writeUInt16BE(width, 3);
+                sof2Data[5] = 1; // components
+                sof2Data[6] = 0x11;
+                const sof2Length = Buffer.alloc(2);
+                sof2Length.writeUInt16BE(2 + sof2Data.length, 0);
+                const sof2 = Buffer.concat([Buffer.from([0xFF, 0xC2]), sof2Length, sof2Data]);
+                // SOS
+                const sosData = Buffer.from([0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
+                const sosLength = Buffer.alloc(2);
+                sosLength.writeUInt16BE(2 + sosData.length, 0);
+                const sos = Buffer.concat([Buffer.from([0xFF, 0xDA]), sosLength, sosData]);
+                // EOI
+                const eoi = Buffer.from([0xFF, 0xD9]);
+                return Buffer.concat([soi, sof2, sos, eoi]);
+            }
+
+            async function assertUploadRejectedJpeg(payload, expectedStatus, label, filename) {
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+                const beforeState = snapshotUploadDir();
+
+                let errorCaught = false;
+                try {
+                    await axios.post('http://127.0.0.1:8083/api/upload', payload,
+                        { timeout: 10000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    throw new Error(`Expected ${expectedStatus} for ${label}, but request succeeded`);
+                } catch (e) {
+                    const response = e.response;
+                    assert.exists(response, `Should have HTTP error response for ${label}`);
+                    assert.equal(response.status, expectedStatus, `Expected ${expectedStatus} for ${label}`);
+                    errorCaught = true;
+                }
+                assert.isTrue(errorCaught, `Request should have failed for ${label}`);
+                assertUploadDirUnchanged(beforeState, label);
+
+                if (filename) {
+                    const uploadDir = getAdapterUploadDir();
+                    const filePath = path.join(uploadDir, filename);
+                    assert.isFalse(fs.existsSync(filePath), `File ${filename} should not exist after rejected upload`);
+                }
+            }
+
+            // === JPEG rejection tests ===
+
+            it('should reject JPEG with invalid signature', async function () {
+                this.timeout(30000);
+                const badJpeg = Buffer.concat([Buffer.from([0x00, 0x00]), buildBaselineJpeg(1, 1).subarray(2)]);
+                const base64 = badJpeg.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'bad_sig.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'invalid JPEG signature',
+                    'bad_sig.jpg'
+                );
+            });
+
+            it('should reject JPEG without SOF', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Remove SOF0: SOI + SOS + EOI
+                const noSof = Buffer.concat([jpeg.subarray(0, 2), jpeg.subarray(2 + 4 + 11)]);
+                const base64 = noSof.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'no_sof.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'missing SOF',
+                    'no_sof.jpg'
+                );
+            });
+
+            it('should reject JPEG without SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Remove SOS: SOI + SOF0 + EOI
+                let offset = 2;
+                let sofEnd = -1;
+                while (offset < jpeg.length) {
+                    if (jpeg[offset] !== 0xff) break;
+                    const marker = jpeg[offset + 1];
+                    offset += 2;
+                    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+                    const length = jpeg.readUInt16BE(offset);
+                    offset += length;
+                    if (marker >= 0xc0 && marker <= 0xcf) {
+                        sofEnd = offset;
+                    }
+                }
+                const noSos = Buffer.concat([jpeg.subarray(0, sofEnd), jpeg.subarray(jpeg.length - 2)]);
+                const base64 = noSos.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'no_sos.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'missing SOS',
+                    'no_sos.jpg'
+                );
+            });
+
+            it('should reject JPEG without EOI', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                const noEoi = jpeg.subarray(0, jpeg.length - 2);
+                const base64 = noEoi.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'no_eoi.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'missing EOI',
+                    'no_eoi.jpg'
+                );
+            });
+
+            it('should reject JPEG with truncated segment', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                const truncated = jpeg.subarray(0, jpeg.length - 3);
+                const base64 = truncated.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'truncated_seg.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'truncated segment',
+                    'truncated_seg.jpg'
+                );
+            });
+
+            it('should reject JPEG with segment length below minimum', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Corrupt SOF0 length to be too small
+                const corrupted = Buffer.from(jpeg);
+                // SOF0 length is at offset 4-5 (after FF C0)
+                corrupted.writeUInt16BE(1, 4); // length = 1, but minimum is 8
+                const base64 = corrupted.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'short_len.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'segment length below minimum',
+                    'short_len.jpg'
+                );
+            });
+
+            it('should reject JPEG with segment length beyond buffer', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                const corrupted = Buffer.from(jpeg);
+                corrupted.writeUInt16BE(0xFFFF, 4); // huge length
+                const base64 = corrupted.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'len_beyond.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'segment length beyond buffer',
+                    'len_beyond.jpg'
+                );
+            });
+
+            it('should reject JPEG with zero dimensions', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(0, 0);
+                const base64 = jpeg.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'zero_dims.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'zero dimensions',
+                    'zero_dims.jpg'
+                );
+            });
+
+            it('should reject JPEG with dimension exceeding 16384', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(16385, 1);
+                const base64 = jpeg.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'oversized_dim.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'dimension exceeding 16384',
+                    'oversized_dim.jpg'
+                );
+            });
+
+            it('should reject JPEG with area exceeding 40 million pixels', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(7000, 7000);
+                const base64 = jpeg.toString('base64');
+                assertUploadRejectedJpeg(
+                    { filename: 'oversized_area.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'area exceeding 40M pixels',
+                    'oversized_area.jpg'
+                );
+            });
+
+            // === JPEG success tests ===
+
+            it('should accept valid baseline JPEG', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const jpeg = buildBaselineJpeg(1, 1);
+                const base64 = jpeg.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_baseline.jpg');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_baseline.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid baseline JPEG upload should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_baseline.jpg', 'Url should be /uploads/valid_baseline.jpg');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, jpeg.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, jpeg, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should accept valid progressive JPEG', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const jpeg = buildProgressiveJpeg(1, 1);
+                const base64 = jpeg.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_progressive.jpg');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_progressive.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid progressive JPEG upload should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_progressive.jpg', 'Url should be /uploads/valid_progressive.jpg');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, jpeg.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, jpeg, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
         });
     }
 });
