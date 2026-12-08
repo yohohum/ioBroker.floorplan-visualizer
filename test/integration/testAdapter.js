@@ -1974,33 +1974,19 @@ tests.integration(adapterDir, {
                 const filePath = path.join(uploadDir, 'valid_progressive.jpg');
 
                 try {
-                    let response;
-                    try {
-                        response = await axios.post('http://127.0.0.1:8083/api/upload',
-                            { filename: 'valid_progressive.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
-                            { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
-                        );
-                    } catch (e) {
-                        response = e.response;
-                    }
-                    // Production validator may reject multi-scan progressive JPEG
-                    // (known limitation: validateJpegStructure doesn't support
-                    // multiple SOS scans between SOS and EOI).
-                    // Accept both 200 (supported) and 400 (known limitation).
-                    assert.ok(
-                        response.status === 200 || response.status === 400,
-                        `Progressive JPEG upload should be accepted (200) or rejected due to known validator limitation (400), got ${response.status}`
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_progressive.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
                     );
-                    if (response.status === 200) {
-                        assert.property(response.data, 'url', 'Upload should return url');
-                        assert.equal(response.data.url, '/uploads/valid_progressive.jpg', 'Url should be /uploads/valid_progressive.jpg');
+                    assert.equal(response.status, 200, 'Valid progressive JPEG upload should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_progressive.jpg', 'Url should be /uploads/valid_progressive.jpg');
 
-                        assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
-                        const stat = fs.statSync(filePath);
-                        assert.equal(stat.size, jpeg.length, 'Saved file size should match');
-                        const saved = fs.readFileSync(filePath);
-                        assert.deepEqual(saved, jpeg, 'Saved file content should match');
-                    }
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, jpeg.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, jpeg, 'Saved file content should match');
                 } finally {
                     try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
                 }

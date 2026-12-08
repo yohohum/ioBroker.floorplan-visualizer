@@ -966,6 +966,10 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (length < 8) {
                     return false;
                 }
+                const precision = data[offset + 4];
+                if (precision !== 8) {
+                    return false;
+                }
                 const height = data.readUInt16BE(offset + 5);
                 const width = data.readUInt16BE(offset + 7);
                 const numComponents = data[offset + 9];
@@ -988,45 +992,65 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (length < expectedMinLength) {
                     return false;
                 }
+                // Validate component IDs (must be unique, 1-255)
+                const seenIds = new Set();
+                for (let i = 0; i < numComponents; i++) {
+                    const compId = data[offset + 10 + 3 * i];
+                    if (compId === 0 || compId > 255 || seenIds.has(compId)) {
+                        return false;
+                    }
+                    seenIds.add(compId);
+                }
             }
 
             if (marker === 0xda) { // SOS
                 foundSos = true;
-                // After SOS, all remaining data is entropy-coded until EOI
-                // We don't parse scan data; just look for EOI
+                // SOS data: Ls (2) + Ns (1) + per component: Cc (1) + Dc/Da (1) + Ss (1) + Se (1) + Ah/Al (1)
                 const sosDataLength = length;
-                const sosSegmentEnd = offset + 2 + sosDataLength;
-                if (sosSegmentEnd > data.length) {
+                if (sosDataLength < 6) {
                     return false;
                 }
-                // Scan from end of SOS segment for EOI
-                let scanOffset = sosSegmentEnd;
-                while (scanOffset < data.length - 1) {
-                    if (data[scanOffset] === 0xff) {
-                        const nextMarker = data[scanOffset + 1];
-                        if (nextMarker === 0xd9) { // EOI
-                            if (scanOffset + 2 !== data.length) {
-                                return false;
-                            }
-                            return true;
-                        }
-                        if (nextMarker >= 0xd0 && nextMarker <= 0xd7) { // Restart marker
-                            scanOffset += 2;
-                            continue;
-                        }
-                        if (nextMarker === 0x00) { // Byte stuffing
-                            scanOffset += 2;
-                            continue;
-                        }
-                        // Any other marker after SOS before EOI is invalid in this context
+                const numScanComponents = data[offset + 4];
+                if (numScanComponents < 1 || numScanComponents > 255) {
+                    return false;
+                }
+                // Expected length: 6 bytes header + 2 bytes per component
+                const expectedSosLength = 6 + 2 * numScanComponents;
+                if (sosDataLength !== expectedSosLength) {
+                    return false;
+                }
+                // Validate component selectors (Cc) and table selectors (Dc/Da)
+                for (let i = 0; i < numScanComponents; i++) {
+                    const compId = data[offset + 5 + 2 * i];
+                    const dcAcTable = data[offset + 5 + 2 * i + 1];
+                    if (compId === 0 || compId > 255) {
                         return false;
                     }
-                    scanOffset++;
+                    if (dcAcTable > 0x33) { // Dc/Da each must be 0-3
+                        return false;
+                    }
                 }
-                return false; // No EOI found after SOS
+                // Check Ss, Se, Ah, Al parameters
+                const ss = data[offset + 5 + 2 * numScanComponents];
+                const se = data[offset + 5 + 2 * numScanComponents + 1];
+                const ahByte = data[offset + 5 + 2 * numScanComponents + 2];
+                const ah = ahByte >> 4;
+                const al = ahByte & 0x0f;
+                if (ss > se) {
+                    return false;
+                }
+                if (ah > 0x0f || al > 0x0f) {
+                    return false;
+                }
+
+                // Skip past SOS segment into entropy-coded data.
+                // Continue the main loop to handle subsequent markers
+                // (another SOS for progressive JPEG, EOI, etc.).
+                offset = offset + 2 + sosDataLength;
+                continue;
             }
 
-            // Skip to next marker
+            // Skip to next marker for other segment types
             offset += 2 + length;
         }
 
