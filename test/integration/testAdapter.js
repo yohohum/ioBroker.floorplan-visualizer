@@ -33,31 +33,49 @@ function crc32(data) {
     return (crc ^ 0xFFFFFFFF) >>> 0;
 }
 
-// Minimal valid PNG: signature + IHDR (1x1) + IEND. Enough for validateFileContent.
+// Minimal valid PNG: signature + IHDR (1x1) + IDAT + IEND. All CRCs are valid.
 function makeTestPng() {
-    const ihdrData = Buffer.concat([
-        Buffer.from([0x00, 0x00, 0x00, 0x01]), // width = 1
-        Buffer.from([0x00, 0x00, 0x00, 0x01]), // height = 1
-        Buffer.from([0x08, 0x02, 0x00, 0x00, 0x00]) // bit depth, color type, compression, filter, interlace
-    ]);
-    const ihdr = Buffer.concat([
-        Buffer.from([0x00, 0x00, 0x00, 0x0D]), // length = 13
-        Buffer.from('IHDR', 'ascii'),
-        ihdrData
-    ]);
-    // validatePngStructure does not verify CRC, so placeholder bytes are sufficient
-    const ihdrCrc = Buffer.from([0, 0, 0, 0]);
-    const iend = Buffer.concat([
-        Buffer.from([0x00, 0x00, 0x00, 0x00]), // length = 0
-        Buffer.from('IEND', 'ascii'),
-        Buffer.from([0xAE, 0x42, 0x60, 0x82])
-    ]);
-    return Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]),
-        ihdr,
-        ihdrCrc,
-        iend
-    ]);
+    const zlib = require('zlib');
+    const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+    // IHDR: 1x1 RGB image
+    const ihdrData = Buffer.alloc(13);
+    ihdrData.writeUInt32BE(1, 0);   // width = 1
+    ihdrData.writeUInt32BE(1, 4);   // height = 1
+    ihdrData[8] = 8;                // bit depth
+    ihdrData[9] = 2;                // color type: RGB
+    ihdrData[10] = 0;               // compression method
+    ihdrData[11] = 0;               // filter method
+    ihdrData[12] = 0;               // interlace method
+
+    const ihdrType = Buffer.from('IHDR', 'ascii');
+    const ihdrContent = Buffer.concat([ihdrType, ihdrData]);
+    const ihdrCrc = Buffer.alloc(4);
+    ihdrCrc.writeUInt32BE(crc32(ihdrContent), 0);
+    const ihdrLength = Buffer.alloc(4);
+    ihdrLength.writeUInt32BE(13, 0);
+    const ihdrChunk = Buffer.concat([ihdrLength, ihdrContent, ihdrCrc]);
+
+    // IDAT: zlib-compressed scanline for 1x1 RGB (filter byte 0x00 + 3 color bytes)
+    const rawScanline = Buffer.from([0x00, 0xFF, 0x00, 0x00]); // filter=none, RGB(255,0,0)
+    const idatData = zlib.deflateSync(rawScanline);
+    const idatType = Buffer.from('IDAT', 'ascii');
+    const idatContent = Buffer.concat([idatType, idatData]);
+    const idatCrc = Buffer.alloc(4);
+    idatCrc.writeUInt32BE(crc32(idatContent), 0);
+    const idatLength = Buffer.alloc(4);
+    idatLength.writeUInt32BE(idatData.length, 0);
+    const idatChunk = Buffer.concat([idatLength, idatContent, idatCrc]);
+
+    // IEND
+    const iendType = Buffer.from('IEND', 'ascii');
+    const iendCrc = Buffer.alloc(4);
+    iendCrc.writeUInt32BE(crc32(iendType), 0);
+    const iendLength = Buffer.alloc(4);
+    iendLength.writeUInt32BE(0, 0);
+    const iendChunk = Buffer.concat([iendLength, iendType, iendCrc]);
+
+    return Buffer.concat([PNG_SIGNATURE, ihdrChunk, idatChunk, iendChunk]);
 }
 
 tests.integration(adapterDir, {
