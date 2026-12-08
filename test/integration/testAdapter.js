@@ -11,6 +11,28 @@ const fs = require('fs');
 
 const adapterDir = path.join(__dirname, '..', '..');
 
+/**
+ * CRC32 implementation (table-based, no external dependencies).
+ * Computes the standard CRC-32 (ISO 3309) used by PNG chunks.
+ * @param {Buffer} data - Input data
+ * @returns {number} Unsigned 32-bit CRC value
+ */
+function crc32(data) {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+        let crc = i;
+        for (let j = 0; j < 8; j++) {
+            crc = (crc & 1) ? ((crc >>> 1) ^ 0xEDB88320) : (crc >>> 1);
+        }
+        table[i] = crc;
+    }
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < data.length; i++) {
+        crc = (crc >>> 8) ^ table[(crc ^ data[i]) & 0xFF];
+    }
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
 // Minimal valid PNG: signature + IHDR (1x1) + IEND. Enough for validateFileContent.
 function makeTestPng() {
     const ihdrData = Buffer.concat([
@@ -520,44 +542,83 @@ tests.integration(adapterDir, {
             const TEN_MIB = 10 * 1024 * 1024;
 
             function createValidPng(sizeBytes) {
+                const zlib = require('zlib');
+
                 // PNG signature (8 bytes)
                 const signature = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 
-                // IHDR chunk: 1x1 RGB image (25 bytes total)
+                // IHDR data: 1x1 RGB image
                 const ihdrData = Buffer.alloc(13);
                 ihdrData.writeUInt32BE(1, 0);   // width = 1
                 ihdrData.writeUInt32BE(1, 4);   // height = 1
                 ihdrData[8] = 8;                // bit depth
                 ihdrData[9] = 2;                // color type: RGB
-                ihdrData[10] = 0;               // compression
-                ihdrData[11] = 0;               // filter
-                ihdrData[12] = 0;               // interlace
+                ihdrData[10] = 0;               // compression method
+                ihdrData[11] = 0;               // filter method
+                ihdrData[12] = 0;               // interlace method
 
+                const ihdrContent = Buffer.concat([Buffer.from('IHDR', 'ascii'), ihdrData]);
+                const ihdrCrc = Buffer.alloc(4);
+                ihdrCrc.writeUInt32BE(crc32(ihdrContent), 0);
                 const ihdrLength = Buffer.alloc(4);
                 ihdrLength.writeUInt32BE(13, 0);
-                const ihdrType = Buffer.from('IHDR', 'ascii');
-                const ihdrCrc = Buffer.alloc(4); // placeholder CRC (not validated)
-                const ihdrChunk = Buffer.concat([ihdrLength, ihdrType, ihdrData, ihdrCrc]);
+                const ihdrChunk = Buffer.concat([ihdrLength, ihdrContent, ihdrCrc]);
 
-                // IDAT chunk with padding to reach target size
-                const fixedOverhead = signature.length + ihdrChunk.length + 4 + 4 + 4 + 4 + 4 + 4; // sig + ihdr + idat(4 len + 4 type + 4 crc) + iend(4 len + 4 type + 4 crc)
-                const idatDataLength = sizeBytes - fixedOverhead;
-                const idatData = Buffer.alloc(idatDataLength);
-
+                // IDAT: zlib-compressed scanline for 1x1 RGB image (filter byte 0x00 + 3 color bytes)
+                const rawScanline = Buffer.from([0x00, 0xFF, 0x00, 0x00]); // filter=none, RGB(255,0,0)
+                const idatData = zlib.deflateSync(rawScanline);
+                const idatContent = Buffer.concat([Buffer.from('IDAT', 'ascii'), idatData]);
+                const idatCrc = Buffer.alloc(4);
+                idatCrc.writeUInt32BE(crc32(idatContent), 0);
                 const idatLength = Buffer.alloc(4);
-                idatLength.writeUInt32BE(idatDataLength, 0);
-                const idatType = Buffer.from('IDAT', 'ascii');
-                const idatCrc = Buffer.alloc(4); // placeholder CRC
-                const idatChunk = Buffer.concat([idatLength, idatType, idatData, idatCrc]);
+                idatLength.writeUInt32BE(idatData.length, 0);
+                const idatChunk = Buffer.concat([idatLength, idatContent, idatCrc]);
 
-                // IEND chunk (12 bytes)
+                // IEND chunk
+                const iendContent = Buffer.from('IEND', 'ascii');
+                const iendCrc = Buffer.alloc(4);
+                iendCrc.writeUInt32BE(crc32(iendContent), 0);
                 const iendLength = Buffer.alloc(4);
                 iendLength.writeUInt32BE(0, 0);
-                const iendType = Buffer.from('IEND', 'ascii');
-                const iendCrc = Buffer.alloc(4); // placeholder CRC
-                const iendChunk = Buffer.concat([iendLength, iendType, iendCrc]);
+                const iendChunk = Buffer.concat([iendLength, iendContent, iendCrc]);
 
-                return Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                // Fixed overhead before tEXt chunk
+                const fixedPart = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                const remainingForText = sizeBytes - fixedPart.length;
+
+                // tEXt chunk minimum overhead:
+                // length(4) + type("tEXt",4) + keyword + null_separator(1) + text + CRC(4)
+                const keyword = Buffer.from('Comment');
+                const minTextOverhead = 4 + 4 + keyword.length + 1 + 4;
+
+                if (remainingForText < minTextOverhead) {
+                    throw new Error(
+                        `Cannot create PNG of ${sizeBytes} bytes: remaining space (${remainingForText}) ` +
+                        `is smaller than tEXt chunk minimum overhead (${minTextOverhead})`
+                    );
+                }
+
+                // tEXt chunk: keyword "Comment" + null + padding text
+                const textDataLength = remainingForText - minTextOverhead;
+                const textData = Buffer.alloc(textDataLength);
+                textData.fill(0x20); // space characters
+
+                const textContent = Buffer.concat([Buffer.from('tEXt', 'ascii'), keyword, Buffer.from([0x00]), textData]);
+                const textCrc = Buffer.alloc(4);
+                textCrc.writeUInt32BE(crc32(textContent), 0);
+                const textLengthField = Buffer.alloc(4);
+                textLengthField.writeUInt32BE(textContent.length - 4 - 4, 0); // content length (type+data, excluding length field and CRC)
+                const textChunk = Buffer.concat([textLengthField, textContent, textCrc]);
+
+                const result = Buffer.concat([fixedPart.slice(0, fixedPart.length - iendChunk.length), textChunk, iendChunk]);
+
+                if (result.length !== sizeBytes) {
+                    throw new Error(
+                        `Generated PNG size ${result.length} does not match requested ${sizeBytes} bytes`
+                    );
+                }
+
+                return result;
             }
 
             it('should accept upload of file exactly 10 MiB', async function () {
@@ -571,27 +632,30 @@ tests.integration(adapterDir, {
                 assert.equal(png.length, TEN_MIB, 'Test PNG should be exactly 10 MiB');
                 const base64 = png.toString('base64');
 
-                const response = await axios.post('http://127.0.0.1:8083/api/upload',
-                    { filename: 'test_10mb.png', base64Data: `data:image/png;base64,${base64}` },
-                    { timeout: 60000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
-                );
-                assert.equal(response.status, 200, 'Upload of 10 MiB file should succeed');
-                assert.property(response.data, 'url', 'Upload should return url');
-                assert.equal(response.data.url, '/uploads/test_10mb.png', 'Url should be /uploads/test_10mb.png');
-
-                // Verify file exists and has correct size
                 const uploadDir = getAdapterUploadDir();
                 const filePath = path.join(uploadDir, 'test_10mb.png');
-                assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
-                const stat = fs.statSync(filePath);
-                assert.equal(stat.size, TEN_MIB, 'Saved file should be exactly 10 MiB');
 
-                // Verify content matches
-                const savedContent = fs.readFileSync(filePath);
-                assert.deepEqual(savedContent, png, 'Saved file content should match uploaded content');
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'test_10mb.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 60000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Upload of 10 MiB file should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/test_10mb.png', 'Url should be /uploads/test_10mb.png');
 
-                // Cleanup
-                try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                    // Verify file exists and has correct size
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, TEN_MIB, 'Saved file should be exactly 10 MiB');
+
+                    // Verify content matches
+                    const savedContent = fs.readFileSync(filePath);
+                    assert.deepEqual(savedContent, png, 'Saved file content should match uploaded content');
+                } finally {
+                    // Cleanup
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
             });
 
             it('should reject upload of file 10 MiB + 1 byte', async function () {
@@ -639,7 +703,7 @@ tests.integration(adapterDir, {
                 const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
 
-                // Create a JSON body slightly over 10 MB (decimal) to test the global body parser limit
+                // Create a JSON body slightly over 10 MiB to test the global body parser limit
                 const overLimitSize = 11 * 1024 * 1024; // 11 MB > 10 MB limit
                 const largeBody = { padding: 'a'.repeat(overLimitSize) };
 
@@ -651,10 +715,13 @@ tests.integration(adapterDir, {
                     );
                     throw new Error('Expected error for oversized body on /api/config, but request succeeded');
                 } catch (e) {
-                    errorCaught = true;
                     const response = e.response;
                     assert.exists(response, 'Should have HTTP error response');
-                    assert.isAbove(response.status, 399, `Expected error status (>=400) for oversized body on other JSON API route, got ${response.status}`);
+                    // The server's global error handler converts body-parser's 413 to 500.
+                    // The key assertion is that the route rejects oversized bodies (not 200, not 400/401/403 validation errors).
+                    assert.equal(response.status, 500, `Expected 500 for oversized body on other JSON API route (server converts body-parser 413 via error handler), got ${response.status}`);
+                    assert.property(response.data, 'error', 'Response should contain error message');
+                    errorCaught = true;
                 }
                 assert.isTrue(errorCaught, 'Request should have failed');
             });
