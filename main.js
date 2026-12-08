@@ -898,6 +898,8 @@ class FloorplanVisualizer extends utils.Adapter {
         let offset = 2;
         let foundSof = false;
         let foundSos = false;
+        let inEntropyData = false;
+        const sofComponentIds = new Set();
         let markerCount = 0;
 
         while (offset < data.length - 1) {
@@ -910,23 +912,31 @@ class FloorplanVisualizer extends utils.Adapter {
             // Find next marker: byte stuffing means FF 00 is not a marker
             if (data[offset] !== 0xff) {
                 // Inside entropy-coded data (after SOS), skip byte
-                if (foundSos) {
+                if (inEntropyData) {
                     offset++;
                     continue;
                 }
+                // Non-marker byte outside entropy data is invalid
                 return false;
             }
 
             const marker = data[offset + 1];
 
-            // Skip byte-stuffed FF 00
+            // Skip byte-stuffed FF 00 (only valid inside entropy-coded data)
             if (marker === 0x00) {
+                if (!inEntropyData) {
+                    return false;
+                }
                 offset += 2;
                 continue;
             }
 
             // Standalone markers (no length field)
             if (marker === 0xd8) { // SOI
+                // SOI should only appear at the very start of the file
+                if (offset !== 2) {
+                    return false;
+                }
                 offset += 2;
                 continue;
             }
@@ -938,6 +948,10 @@ class FloorplanVisualizer extends utils.Adapter {
                 return foundSof && foundSos;
             }
             if (marker >= 0xd0 && marker <= 0xd7) { // RST0-RST7
+                // RST markers are only valid inside entropy-coded scan data
+                if (!inEntropyData) {
+                    return false;
+                }
                 offset += 2;
                 continue;
             }
@@ -961,6 +975,13 @@ class FloorplanVisualizer extends utils.Adapter {
             // Check for SOF markers (Start of Frame)
             if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
                 (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+                // SOF must come before SOS and cannot repeat
+                if (foundSof) {
+                    return false;
+                }
+                if (foundSos) {
+                    return false;
+                }
                 foundSof = true;
                 // SOF has at least 8 bytes of data (length >= 8)
                 if (length < 8) {
@@ -987,9 +1008,9 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (numComponents < 1 || numComponents > 255) {
                     return false;
                 }
-                // SOF data must contain at least 3 bytes per component + 6 header bytes
-                const expectedMinLength = 6 + 3 * numComponents;
-                if (length < expectedMinLength) {
+                // SOF data length must be exactly 2 (length field) + 6 (header) + 3 * numComponents
+                const expectedLength = 8 + 3 * numComponents;
+                if (length !== expectedLength) {
                     return false;
                 }
                 // Validate component IDs (must be unique, 1-255)
@@ -1000,10 +1021,27 @@ class FloorplanVisualizer extends utils.Adapter {
                         return false;
                     }
                     seenIds.add(compId);
+                    sofComponentIds.add(compId);
+                    // Validate sampling factors (Hi/Vi packed in byte 11+3i)
+                    const hv = data[offset + 11 + 3 * i];
+                    const hi = hv >> 4;
+                    const vi = hv & 0x0f;
+                    if (hi === 0 || hi > 4 || vi === 0 || vi > 4) {
+                        return false;
+                    }
+                    // Quantization table selector (Tq) must be 0-3
+                    const tq = data[offset + 12 + 3 * i];
+                    if (tq > 3) {
+                        return false;
+                    }
                 }
             }
 
             if (marker === 0xda) { // SOS
+                // SOS must come after SOF
+                if (!foundSof) {
+                    return false;
+                }
                 foundSos = true;
                 // SOS data: Ls (2) + Ns (1) + per component: Cc (1) + Dc/Da (1) + Ss (1) + Se (1) + Ah/Al (1)
                 const sosDataLength = length;
@@ -1020,10 +1058,14 @@ class FloorplanVisualizer extends utils.Adapter {
                     return false;
                 }
                 // Validate component selectors (Cc) and table selectors (Dc/Da)
+                const scanComponentIds = new Set();
                 for (let i = 0; i < numScanComponents; i++) {
                     const compId = data[offset + 5 + 2 * i];
                     const dcAcTable = data[offset + 5 + 2 * i + 1];
-                    if (compId === 0 || compId > 255) {
+                    if (compId === 0 || compId > 255 || scanComponentIds.has(compId)) {
+                        return false;
+                    }
+                    if (!sofComponentIds.has(compId)) {
                         return false;
                     }
                     if (dcAcTable > 0x33) { // Dc/Da each must be 0-3
@@ -1047,11 +1089,15 @@ class FloorplanVisualizer extends utils.Adapter {
                 // Continue the main loop to handle subsequent markers
                 // (another SOS for progressive JPEG, EOI, etc.).
                 offset = offset + 2 + sosDataLength;
+                inEntropyData = true;
                 continue;
             }
 
-            // Skip to next marker for other segment types
+            // Skip to next marker for other segment types (DHT, DQT, etc.)
             offset += 2 + length;
+            // After processing a non-SOS marker between scans, we're no longer
+            // inside entropy-coded data
+            inEntropyData = false;
         }
 
         return false;

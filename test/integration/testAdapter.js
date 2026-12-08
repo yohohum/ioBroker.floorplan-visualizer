@@ -1714,8 +1714,7 @@ tests.integration(adapterDir, {
             }
 
             /**
-             * Build a baseline JPEG with optional dimension override.
-             * Reads the real fixture and modifies SOF0 dimensions if needed.
+             * Build a baseline JPEG from the fixture with optional dimension override.
              * @param {number} width - Width (default: fixture width)
              * @param {number} height - Height (default: fixture height)
              * @returns {Buffer} JPEG buffer
@@ -1725,8 +1724,6 @@ tests.integration(adapterDir, {
                 if ((width !== undefined && width !== 1) || (height !== undefined && height !== 1)) {
                     const sofOffset = findMarker(jpeg, 0xC0);
                     if (sofOffset !== -1) {
-                        // SOF0: FF C0 LL LL P H H W W C ...
-                        // Height at sofOffset+5, width at sofOffset+7
                         if (height !== undefined) jpeg.writeUInt16BE(height, sofOffset + 5);
                         if (width !== undefined) jpeg.writeUInt16BE(width, sofOffset + 7);
                     }
@@ -1735,8 +1732,7 @@ tests.integration(adapterDir, {
             }
 
             /**
-             * Build a progressive JPEG with optional dimension override.
-             * Reads the real fixture and modifies SOF2 dimensions if needed.
+             * Build a progressive JPEG from the fixture with optional dimension override.
              * @param {number} width - Width (default: fixture width)
              * @param {number} height - Height (default: fixture height)
              * @returns {Buffer} JPEG buffer
@@ -1928,6 +1924,279 @@ tests.integration(adapterDir, {
                 );
             });
 
+            // === Additional JPEG rejection tests ===
+
+            it('should reject JPEG with repeated SOI marker', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Insert SOI marker after SOF0 header
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.concat([jpeg.subarray(0, sofOffset + 2), Buffer.from([0xFF, 0xD8]), jpeg.subarray(sofOffset + 2)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'repeat_soi.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'repeated SOI marker',
+                    'repeat_soi.jpg'
+                );
+            });
+
+            it('should reject JPEG with RST marker outside entropy scan', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Insert RST0 marker before SOS (not inside entropy data)
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.concat([jpeg.subarray(0, sofOffset + 2), Buffer.from([0xFF, 0xD0]), jpeg.subarray(sofOffset + 2)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'rst_outside_scan.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'RST marker outside entropy scan',
+                    'rst_outside_scan.jpg'
+                );
+            });
+
+            it('should reject JPEG with FF00 byte stuffing outside entropy scan', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Insert FF 00 before SOS (not inside entropy data)
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.concat([jpeg.subarray(0, sofOffset + 2), Buffer.from([0xFF, 0x00]), jpeg.subarray(sofOffset + 2)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'ff00_outside_scan.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'FF00 byte stuffing outside entropy scan',
+                    'ff00_outside_scan.jpg'
+                );
+            });
+
+            it('should reject JPEG with repeated SOF marker', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Insert SOF0 marker after first SOF0
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const sofSegment = jpeg.subarray(sofOffset, sofOffset + 2 + jpeg.readUInt16BE(sofOffset + 2));
+                const corrupted = Buffer.concat([jpeg.subarray(0, sofOffset + 2 + jpeg.readUInt16BE(sofOffset + 2)), sofSegment, jpeg.subarray(sofOffset + 2 + jpeg.readUInt16BE(sofOffset + 2))]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'repeat_sof.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'repeated SOF marker',
+                    'repeat_sof.jpg'
+                );
+            });
+
+            it('should reject JPEG with unknown component ID in SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Find SOS marker and change component ID to 99 (not in SOF)
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sosOffset + 5] = 99; // Component ID = 99, not defined in SOF
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sos_unknown_comp.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'SOS with unknown component ID',
+                    'sos_unknown_comp.jpg'
+                );
+            });
+
+            it('should reject JPEG with repeated component ID in SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Find SOS marker and duplicate component ID
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const corrupted = Buffer.from(jpeg);
+                // First component ID is at sosOffset + 5, duplicate it at position + 5 + 2
+                corrupted[sosOffset + 5 + 2] = corrupted[sosOffset + 5];
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sos_repeat_comp.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'SOS with repeated component ID',
+                    'sos_repeat_comp.jpg'
+                );
+            });
+
+            it('should reject JPEG with Ss > Se in SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildProgressiveJpeg(2, 2);
+                // Find SOS marker and swap Ss/Se
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const corrupted = Buffer.from(jpeg);
+                // Ss is at sosOffset + 5 + 2*numScanComponents, Se is at +1
+                // For 1 component: Ss at sosOffset+7, Se at sosOffset+8
+                corrupted[sosOffset + 7] = 10; // Ss = 10
+                corrupted[sosOffset + 8] = 5;  // Se = 5 (Ss > Se)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sos_bad_ss_se.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'SOS with Ss > Se',
+                    'sos_bad_ss_se.jpg'
+                );
+            });
+
+            it('should reject JPEG with trailing data after EOI', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                const corrupted = Buffer.concat([jpeg, Buffer.from([0x00, 0x00])]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'trailing_after_eoi.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'trailing data after EOI',
+                    'trailing_after_eoi.jpg'
+                );
+            });
+
+            it('should reject JPEG with truncated entropy-coded scan', async function () {
+                this.timeout(30000);
+                const jpeg = buildProgressiveJpeg(2, 2);
+                // Truncate in the middle of entropy data after first SOS
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const truncated = jpeg.subarray(0, sosOffset + 10);
+                const base64 = truncated.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'truncated_entropy.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'truncated entropy-coded scan',
+                    'truncated_entropy.jpg'
+                );
+            });
+
+            it('should reject JPEG with incorrect marker between progressive scans', async function () {
+                this.timeout(30000);
+                const jpeg = buildProgressiveJpeg(2, 2);
+                // Insert invalid marker 0xFF 0xFF between scans
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                // Find second SOS
+                const secondSos = jpeg.indexOf(Buffer.from([0xFF, 0xDA]), sosOffset + 2);
+                const corrupted = Buffer.concat([jpeg.subarray(0, secondSos), Buffer.from([0xFF, 0xFF]), jpeg.subarray(secondSos)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'bad_marker_between_scans.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'incorrect marker between progressive scans',
+                    'bad_marker_between_scans.jpg'
+                );
+            });
+
+            it('should reject JPEG with repeated SOF marker', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Insert SOF0 marker after first SOF0
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const sofSegment = jpeg.subarray(sofOffset, sofOffset + 2 + jpeg.readUInt16BE(sofOffset + 2));
+                const corrupted = Buffer.concat([jpeg.subarray(0, sofOffset + 2 + jpeg.readUInt16BE(sofOffset + 2)), sofSegment, jpeg.subarray(sofOffset + 2 + jpeg.readUInt16BE(sofOffset + 2))]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'repeat_sof.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'repeated SOF marker',
+                    'repeat_sof.jpg'
+                );
+            });
+
+            it('should reject JPEG with unknown component ID in SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Find SOS marker and change component ID to 99 (not in SOF)
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sosOffset + 5] = 99; // Component ID = 99, not in SOF
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sos_unknown_comp.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'SOS with unknown component ID',
+                    'sos_unknown_comp.jpg'
+                );
+            });
+
+            it('should reject JPEG with repeated component ID in SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                // Find SOS marker and duplicate component ID
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const corrupted = Buffer.from(jpeg);
+                // First component ID is at sosOffset + 5, duplicate it at position + 5 + 2
+                corrupted[sosOffset + 5 + 2] = corrupted[sosOffset + 5];
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sos_repeat_comp.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'SOS with repeated component ID',
+                    'sos_repeat_comp.jpg'
+                );
+            });
+
+            it('should reject JPEG with Ss > Se in SOS', async function () {
+                this.timeout(30000);
+                const jpeg = buildProgressiveJpeg(2, 2);
+                // Find SOS marker and swap Ss/Se
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const corrupted = Buffer.from(jpeg);
+                // Ss is at sosOffset + 5 + 2*numScanComponents, Se is at +1
+                // For 1 component: Ss at sosOffset+7, Se at sosOffset+8
+                corrupted[sosOffset + 7] = 10; // Ss = 10
+                corrupted[sosOffset + 8] = 5;  // Se = 5 (Ss > Se)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sos_bad_ss_se.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'SOS with Ss > Se',
+                    'sos_bad_ss_se.jpg'
+                );
+            });
+
+            it('should reject JPEG with trailing data after EOI', async function () {
+                this.timeout(30000);
+                const jpeg = buildBaselineJpeg(1, 1);
+                const corrupted = Buffer.concat([jpeg, Buffer.from([0x00, 0x00])]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'trailing_after_eoi.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'trailing data after EOI',
+                    'trailing_after_eoi.jpg'
+                );
+            });
+
+            it('should reject JPEG with truncated entropy-coded scan', async function () {
+                this.timeout(30000);
+                const jpeg = buildProgressiveJpeg(2, 2);
+                // Truncate in the middle of entropy data after first SOS
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const truncated = jpeg.subarray(0, sosOffset + 10);
+                const base64 = truncated.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'truncated_entropy.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'truncated entropy-coded scan',
+                    'truncated_entropy.jpg'
+                );
+            });
+
+            it('should reject JPEG with incorrect marker between progressive scans', async function () {
+                this.timeout(30000);
+                const jpeg = buildProgressiveJpeg(2, 2);
+                // Insert invalid marker 0xFF 0xFF between scans
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                // Find second SOS
+                const secondSos = jpeg.indexOf(Buffer.from([0xFF, 0xDA]), sosOffset + 2);
+                const corrupted = Buffer.concat([jpeg.subarray(0, secondSos), Buffer.from([0xFF, 0xFF]), jpeg.subarray(secondSos)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'bad_marker_between_scans.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'incorrect marker between progressive scans',
+                    'bad_marker_between_scans.jpg'
+                );
+            });
+
             // === JPEG success tests ===
 
             it('should accept valid baseline JPEG', async function () {
@@ -1936,7 +2205,7 @@ tests.integration(adapterDir, {
                 const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
 
-                const jpeg = buildBaselineJpeg(1, 1);
+                const jpeg = loadBaselineFixture();
                 const base64 = jpeg.toString('base64');
 
                 const uploadDir = getAdapterUploadDir();
@@ -1967,7 +2236,7 @@ tests.integration(adapterDir, {
                 const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
 
-                const jpeg = buildProgressiveJpeg(2, 2);
+                const jpeg = loadProgressiveFixture();
                 const base64 = jpeg.toString('base64');
 
                 const uploadDir = getAdapterUploadDir();
