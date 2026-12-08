@@ -607,7 +607,7 @@ tests.integration(adapterDir, {
                 const textCrc = Buffer.alloc(4);
                 textCrc.writeUInt32BE(crc32(textContent), 0);
                 const textLengthField = Buffer.alloc(4);
-                textLengthField.writeUInt32BE(textContent.length - 4 - 4, 0); // content length (type+data, excluding length field and CRC)
+                textLengthField.writeUInt32BE(textContent.length - 4, 0); // content length (type+data, excluding length field and CRC)
                 const textChunk = Buffer.concat([textLengthField, textContent, textCrc]);
 
                 const result = Buffer.concat([fixedPart.slice(0, fixedPart.length - iendChunk.length), textChunk, iendChunk]);
@@ -621,6 +621,138 @@ tests.integration(adapterDir, {
                 return result;
             }
 
+            /**
+             * Independently validates PNG structure without reusing generator logic.
+             * @param {Buffer} data - PNG buffer to validate
+             * @returns {{valid: boolean, error?: string}}
+             */
+            function assertValidPngStructure(data) {
+                const zlib = require('zlib');
+                const SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+                // 1. Check signature
+                if (!data.subarray(0, 8).equals(SIGNATURE)) {
+                    return { valid: false, error: 'Invalid PNG signature' };
+                }
+
+                let offset = 8;
+                let foundIhdr = false;
+                let foundIdat = false;
+                let foundIend = false;
+
+                while (offset < data.length) {
+                    // 2. Read chunk length (4 bytes, big-endian)
+                    if (offset + 4 > data.length) {
+                        return { valid: false, error: 'Truncated chunk length' };
+                    }
+                    const chunkLength = data.readUInt32BE(offset);
+                    offset += 4;
+
+                    // 3. Read chunk type (4 bytes)
+                    if (offset + 4 > data.length) {
+                        return { valid: false, error: 'Truncated chunk type' };
+                    }
+                    const chunkType = data.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+
+                    // 4. Read chunk data
+                    if (offset + chunkLength > data.length) {
+                        return { valid: false, error: `Truncated chunk data for ${chunkType}` };
+                    }
+                    const chunkData = data.subarray(offset, offset + chunkLength);
+                    offset += chunkLength;
+
+                    // 5. Read and verify CRC (4 bytes)
+                    if (offset + 4 > data.length) {
+                        return { valid: false, error: `Truncated CRC for ${chunkType}` };
+                    }
+                    const expectedCrc = data.readUInt32BE(offset);
+                    offset += 4;
+
+                    // 6. Verify CRC: CRC covers type + data
+                    const typeBuf = Buffer.from(chunkType, 'ascii');
+                    const crcInput = Buffer.concat([typeBuf, chunkData]);
+                    const actualCrc = crc32(crcInput) >>> 0;
+                    if (actualCrc !== expectedCrc) {
+                        return { valid: false, error: `CRC mismatch for ${chunkType} chunk` };
+                    }
+
+                    // 7. Track required chunks
+                    if (chunkType === 'IHDR') {
+                        if (foundIhdr) {
+                            return { valid: false, error: 'Multiple IHDR chunks' };
+                        }
+                        if (foundIdat || foundIend) {
+                            return { valid: false, error: 'IHDR must appear before IDAT/IEND' };
+                        }
+                        foundIhdr = true;
+                        // Validate IHDR content (13 bytes, 1x1 RGB)
+                        if (chunkLength !== 13) {
+                            return { valid: false, error: 'IHDR length must be 13' };
+                        }
+                        if (chunkData.readUInt32BE(0) !== 1 || chunkData.readUInt32BE(4) !== 1) {
+                            return { valid: false, error: 'IHDR dimensions must be 1x1' };
+                        }
+                        if (chunkData[8] !== 8 || chunkData[9] !== 2) {
+                            return { valid: false, error: 'IHDR must be 8-bit RGB' };
+                        }
+                    } else if (chunkType === 'IDAT') {
+                        if (!foundIhdr) {
+                            return { valid: false, error: 'IDAT before IHDR' };
+                        }
+                        foundIdat = true;
+                    } else if (chunkType === 'IEND') {
+                        if (!foundIdat) {
+                            return { valid: false, error: 'IEND before IDAT' };
+                        }
+                        if (chunkLength !== 0) {
+                            return { valid: false, error: 'IEND length must be 0' };
+                        }
+                        foundIend = true;
+                        break;
+                    }
+                }
+
+                if (!foundIhdr || !foundIdat || !foundIend) {
+                    return { valid: false, error: 'Missing required PNG chunks' };
+                }
+
+                // 8. No data after IEND
+                if (offset !== data.length) {
+                    return { valid: false, error: 'Data after IEND chunk' };
+                }
+
+                // 9. IDAT must be zlib-decompressible
+                // Find IDAT data by re-scanning (independent of generator structure)
+                offset = 8;
+                let idatRaw = null;
+                while (offset < data.length) {
+                    const chunkLength = data.readUInt32BE(offset);
+                    offset += 4;
+                    const chunkType = data.subarray(offset, offset + 4).toString('ascii');
+                    offset += 4;
+                    const chunkData = data.subarray(offset, offset + chunkLength);
+                    offset += chunkLength + 4; // skip data + CRC
+                    if (chunkType === 'IDAT') {
+                        idatRaw = chunkData;
+                        break;
+                    }
+                }
+                if (!idatRaw) {
+                    return { valid: false, error: 'No IDAT data found' };
+                }
+                try {
+                    const inflated = zlib.inflateSync(idatRaw);
+                    if (inflated.length < 4 || inflated[0] !== 0x00) {
+                        return { valid: false, error: 'IDAT inflated data invalid (bad filter byte)' };
+                    }
+                } catch (e) {
+                    return { valid: false, error: `IDAT zlib decompression failed: ${e.message}` };
+                }
+
+                return { valid: true };
+            }
+
             it('should accept upload of file exactly 10 MiB', async function () {
                 this.timeout(60000);
                 const axios = require('axios');
@@ -630,6 +762,9 @@ tests.integration(adapterDir, {
 
                 const png = createValidPng(TEN_MIB);
                 assert.equal(png.length, TEN_MIB, 'Test PNG should be exactly 10 MiB');
+                // Independent self-check: validate PNG structure before sending to server
+                const pngCheck = assertValidPngStructure(png);
+                assert.isTrue(pngCheck.valid, `Generated PNG is structurally invalid: ${pngCheck.error}`);
                 const base64 = png.toString('base64');
 
                 const uploadDir = getAdapterUploadDir();
@@ -667,6 +802,8 @@ tests.integration(adapterDir, {
 
                 const png = createValidPng(TEN_MIB + 1);
                 assert.equal(png.length, TEN_MIB + 1, 'Test PNG should be exactly 10 MiB + 1 byte');
+                const pngCheck = assertValidPngStructure(png);
+                assert.isTrue(pngCheck.valid, `Generated PNG is structurally invalid: ${pngCheck.error}`);
                 const base64 = png.toString('base64');
 
                 const uploadDir = getAdapterUploadDir();
@@ -713,14 +850,13 @@ tests.integration(adapterDir, {
                         largeBody,
                         { timeout: 60000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
                     );
-                    throw new Error('Expected error for oversized body on /api/config, but request succeeded');
+                    throw new Error('Expected 413 for oversized body on /api/config, but request succeeded');
                 } catch (e) {
                     const response = e.response;
                     assert.exists(response, 'Should have HTTP error response');
-                    // The server's global error handler converts body-parser's 413 to 500.
-                    // The key assertion is that the route rejects oversized bodies (not 200, not 400/401/403 validation errors).
-                    assert.equal(response.status, 500, `Expected 500 for oversized body on other JSON API route (server converts body-parser 413 via error handler), got ${response.status}`);
+                    assert.equal(response.status, 413, `Expected 413 Payload Too Large for oversized body on other JSON API route, got ${response.status}`);
                     assert.property(response.data, 'error', 'Response should contain error message');
+                    assert.include(response.data.error, 'too large', 'Error should mention request entity too large');
                     errorCaught = true;
                 }
                 assert.isTrue(errorCaught, 'Request should have failed');

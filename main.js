@@ -1813,6 +1813,11 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // Error handler - don't leak stack traces
         app.use((err, req, res, _next) => {
+            // Body-parser entity.too.large errors must return 413 Payload Too Large
+            if (err.type === 'entity.too.large') {
+                res.status(413).json({ error: 'Request entity too large' });
+                return;
+            }
             self.log.error(`Admin API error: ${err.message}`);
             res.status(500).json({ error: 'Internal server error' });
         });
