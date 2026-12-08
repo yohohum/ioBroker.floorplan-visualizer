@@ -1677,13 +1677,138 @@ tests.integration(adapterDir, {
 
             // === JPEG helpers ===
 
-            function buildBaselineJpeg(width, height) {
-                // Build a real minimal baseline JPEG:
-                // SOI + DQT + SOF0 + DHT + SOS + entropy data + EOI
-                const SOI = Buffer.from([0xFF, 0xD8]);
+            // Standard JPEG Huffman tables (ISO/IEC 10918-1 Annex K.3)
+            const DC_LUMINANCE_BITS = [0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0];
+            const DC_LUMINANCE_VALS = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B];
 
-                // DQT: Quantization table (luminance, 8-bit precision)
-                const qtyValues = [
+            const AC_LUMINANCE_BITS = [0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05, 0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7d];
+            const AC_LUMINANCE_VALS = [
+                0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12,
+                0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07,
+                0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xA1, 0x08,
+                0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0,
+                0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16,
+                0x17, 0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28,
+                0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
+                0x3A, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49,
+                0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59,
+                0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+                0x6A, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79,
+                0x7A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+                0x8A, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98,
+                0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+                0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6,
+                0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5,
+                0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4,
+                0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xE1, 0xE2,
+                0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA,
+                0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8,
+                0xF9, 0xFA
+            ];
+
+            /**
+             * Build Huffman code map from BITS and HUFFVAL arrays per JPEG spec.
+             * @param {number[]} bits - 16 entries, bits[i] = count of codes with length i+1
+             * @param {number[]} vals - Huffman values in order
+             * @returns {Map<number, {code: number, length: number}>}
+             */
+            function buildHuffmanCodes(bits, vals) {
+                const codes = new Map();
+                let code = 0;
+                let k = 0;
+                for (let len = 1; len <= 16; len++) {
+                    const count = bits[len - 1];
+                    for (let j = 0; j < count; j++) {
+                        if (k < vals.length) {
+                            codes.set(vals[k], { code, length: len });
+                            k++;
+                        }
+                    }
+                    code = (code + 1) << 1;
+                }
+                return codes;
+            }
+
+            /**
+             * Get JPEG category for a difference value.
+             * @param {number} diff - DC difference
+             * @returns {number} Category (0-11)
+             */
+            function getCategory(diff) {
+                if (diff === 0) return 0;
+                let v = Math.abs(diff);
+                let cat = 0;
+                while (v > 1) {
+                    v >>= 1;
+                    cat++;
+                }
+                return cat;
+            }
+
+            /**
+             * Get additional bits for a DC difference in a given category.
+             * @param {number} diff - DC difference
+             * @param {number} category - Category
+             * @returns {{bits: number, length: number}}
+             */
+            function getAdditionalBits(diff, category) {
+                if (category === 0) return { bits: 0, length: 0 };
+                const offset = 1 << (category - 1);
+                if (diff >= 0) {
+                    return { bits: diff - offset, length: category };
+                }
+                return { bits: diff + offset - 1, length: category };
+            }
+
+            /**
+             * Bit writer for constructing entropy-coded data.
+             */
+            function createBitWriter() {
+                return { bytes: [], bit: 0, bitCount: 0 };
+            }
+
+            function writeBits(bitWriter, code, length, addBits, addLength) {
+                // Write Huffman code (MSB first)
+                for (let i = length - 1; i >= 0; i--) {
+                    bitWriter.bit = (bitWriter.bit << 1) | ((code >> i) & 1);
+                    bitWriter.bitCount++;
+                    if (bitWriter.bitCount === 8) {
+                        bitWriter.bytes.push(bitWriter.bit);
+                        bitWriter.bit = 0;
+                        bitWriter.bitCount = 0;
+                    }
+                }
+                // Write additional bits
+                for (let i = addLength - 1; i >= 0; i--) {
+                    bitWriter.bit = (bitWriter.bit << 1) | ((addBits >> i) & 1);
+                    bitWriter.bitCount++;
+                    if (bitWriter.bitCount === 8) {
+                        bitWriter.bytes.push(bitWriter.bit);
+                        bitWriter.bit = 0;
+                        bitWriter.bitCount = 0;
+                    }
+                }
+            }
+
+            function finishBitWriter(bitWriter) {
+                if (bitWriter.bitCount > 0) {
+                    bitWriter.bit = bitWriter.bit << (8 - bitWriter.bitCount);
+                    bitWriter.bytes.push(bitWriter.bit);
+                    bitWriter.bit = 0;
+                    bitWriter.bitCount = 0;
+                }
+                return Buffer.from(bitWriter.bytes);
+            }
+
+            function buildSegment(marker, data) {
+                const length = Buffer.alloc(2);
+                length.writeUInt16BE(data.length + 2, 0);
+                return Buffer.concat([marker, length, data]);
+            }
+
+            function buildDQT() {
+                // Standard JPEG luminance quantization table
+                const qTable = [
                     16, 11, 10, 16, 24, 40, 51, 61,
                     12, 12, 14, 19, 26, 58, 60, 55,
                     14, 13, 14, 22, 35, 51, 61, 29,
@@ -1692,109 +1817,122 @@ tests.integration(adapterDir, {
                     85, 90, 90, 90, 90, 90, 90, 90,
                     90, 90, 90, 90, 90, 90, 90, 90
                 ];
-                const dqtData = Buffer.alloc(1 + 64);
-                dqtData[0] = 0x00; // Pq=0 (8-bit), Tq=0 (luminance)
-                qtyValues.forEach((v, i) => dqtData[1 + i] = v);
-                const dqtLength = Buffer.alloc(2);
-                dqtLength.writeUInt16BE(2 + dqtData.length, 0);
-                const dqt = Buffer.concat([Buffer.from([0xFF, 0xDB]), dqtLength, dqtData]);
+                const data = Buffer.alloc(1 + 64);
+                data[0] = 0x00; // Pq=0 (8-bit), Tq=0 (luminance)
+                qTable.forEach((v, i) => data[1 + i] = v);
+                return buildSegment(Buffer.from([0xFF, 0xDB]), data);
+            }
 
-                // SOF0: Baseline DCT, 1x1, 8-bit, 1 component
-                const sof0Data = Buffer.alloc(7);
-                sof0Data[0] = 8; // precision
-                sof0Data.writeUInt16BE(height, 1);
-                sof0Data.writeUInt16BE(width, 3);
-                sof0Data[5] = 1; // number of components
-                sof0Data[6] = 0x11; // component 1: H=1, V=1, Tq=0
-                const sof0Length = Buffer.alloc(2);
-                sof0Length.writeUInt16BE(2 + sof0Data.length, 0);
-                const sof0 = Buffer.concat([Buffer.from([0xFF, 0xC0]), sof0Length, sof0Data]);
+            function buildSOF(marker, width, height) {
+                const data = Buffer.alloc(7);
+                data[0] = 8; // precision
+                data.writeUInt16BE(height, 1);
+                data.writeUInt16BE(width, 3);
+                data[5] = 1; // number of components
+                data[6] = 0x11; // component 1: H=1, V=1, Tq=0
+                return buildSegment(marker, data);
+            }
 
-                // DHT: Huffman table (DC, luminance)
-                const bits = [0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0];
-                const huffVal = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-                const dhtData = Buffer.alloc(1 + 16 + huffVal.length);
-                dhtData[0] = 0x00; // Tc=0 (DC), Th=0 (luminance)
-                bits.forEach((v, i) => dhtData[1 + i] = v);
-                huffVal.forEach((v, i) => dhtData[1 + 16 + i] = v);
-                const dhtLength = Buffer.alloc(2);
-                dhtLength.writeUInt16BE(2 + dhtData.length, 0);
-                const dht = Buffer.concat([Buffer.from([0xFF, 0xC4]), dhtLength, dhtData]);
+            function buildDHT(bits, vals, tc, th) {
+                const huffData = Buffer.alloc(1 + 16 + vals.length);
+                huffData[0] = (tc << 4) | th; // Tc and Th
+                bits.forEach((v, i) => huffData[1 + i] = v);
+                vals.forEach((v, i) => huffData[1 + 16 + i] = v);
+                const length = Buffer.alloc(2);
+                length.writeUInt16BE(2 + huffData.length, 0);
+                return Buffer.concat([length, huffData]);
+            }
 
-                // SOS: Start of Scan, 1 component
-                const sosData = Buffer.from([0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
-                const sosLength = Buffer.alloc(2);
-                sosLength.writeUInt16BE(2 + sosData.length, 0);
-                const sos = Buffer.concat([Buffer.from([0xFF, 0xDA]), sosLength, sosData]);
+            function buildDHTDC() {
+                return buildSegment(Buffer.from([0xFF, 0xC4]), buildDHT(DC_LUMINANCE_BITS, DC_LUMINANCE_VALS, 0, 0));
+            }
 
-                // Entropy-coded data: minimal (no 0xFF bytes to avoid false markers)
-                const entropyData = Buffer.from([0x0C, 0x01, 0x02, 0x03]);
+            function buildDHTAC() {
+                return buildSegment(Buffer.from([0xFF, 0xC4]), buildDHT(AC_LUMINANCE_BITS, AC_LUMINANCE_VALS, 1, 0));
+            }
 
-                // EOI: End of Image
-                const eoi = Buffer.from([0xFF, 0xD9]);
+            function buildSOS() {
+                const data = Buffer.alloc(7);
+                data[0] = 1; // Ns = 1 component
+                data[1] = 1; // component ID = 1
+                data[2] = 0x00; // Dc=0 (DC table 0), Ta=0 (AC table 0)
+                data[3] = 0; // Ss = 0
+                data[4] = 63; // Se = 63
+                data[5] = 0; // Ah = 0, Al = 0
+                return buildSegment(Buffer.from([0xFF, 0xDA]), data);
+            }
 
-                return Buffer.concat([SOI, dqt, sof0, dht, sos, entropyData, eoi]);
+            /**
+             * Encode a DC difference value using Huffman coding.
+             * @param {number} diff - DC difference
+             * @param {Map} dcCodes - Huffman code map for DC
+             * @returns {{code: number, length: number, addBits: number, addLength: number}}
+             */
+            function encodeDC(diff, dcCodes) {
+                const cat = getCategory(diff);
+                const codeInfo = dcCodes.get(cat);
+                const addBits = getAdditionalBits(diff, cat);
+                return { code: codeInfo.code, length: codeInfo.length, addBits: addBits.bits, addLength: addBits.length };
+            }
+
+            /**
+             * Encode EOB (End Of Block) using Huffman coding.
+             * @param {Map} acCodes - Huffman code map for AC
+             * @returns {{code: number, length: number, addBits: number, addLength: number}}
+             */
+            function encodeEOB(acCodes) {
+                const codeInfo = acCodes.get(0x00); // EOB = (run=0, size=0) = val 0x00
+                return { code: codeInfo.code, length: codeInfo.length, addBits: 0, addLength: 0 };
+            }
+
+            function buildBaselineJpeg(width, height) {
+                const SOI = Buffer.from([0xFF, 0xD8]);
+                const DQT = buildDQT();
+                const SOF0 = buildSOF(Buffer.from([0xFF, 0xC0]), width, height);
+                const DHTDC = buildDHTDC();
+                const DHTAC = buildDHTAC();
+                const SOS = buildSOS();
+
+                // Build entropy-coded data for a black image (all coefficients zero)
+                const dcCodes = buildHuffmanCodes(DC_LUMINANCE_BITS, DC_LUMINANCE_VALS);
+                const acCodes = buildHuffmanCodes(AC_LUMINANCE_BITS, AC_LUMINANCE_VALS);
+
+                const dc = encodeDC(0, dcCodes); // DIFF = 0, category 0
+                const eob = encodeEOB(acCodes);  // All AC coefficients are zero
+
+                const bitWriter = createBitWriter();
+                writeBits(bitWriter, dc.code, dc.length, dc.addBits, dc.addLength);
+                writeBits(bitWriter, eob.code, eob.length, eob.addBits, eob.addLength);
+                const entropy = finishBitWriter(bitWriter);
+
+                const EOI = Buffer.from([0xFF, 0xD9]);
+                return Buffer.concat([SOI, DQT, SOF0, DHTDC, DHTAC, SOS, entropy, EOI]);
             }
 
             function buildProgressiveJpeg(width, height) {
-                // Build a minimal progressive JPEG:
-                // SOI + DQT + SOF2 + DHT + SOS + entropy data + EOI
-                // Note: SOF2 (0xC2) is structurally accepted by the production validator.
-                // This fixture has a single scan; real progressive JPEGs have multiple scans.
                 const SOI = Buffer.from([0xFF, 0xD8]);
+                const DQT = buildDQT();
+                // SOF2 = Progressive DCT
+                const SOF2 = buildSOF(Buffer.from([0xFF, 0xC2]), width, height);
+                const DHTDC = buildDHTDC();
+                const DHTAC = buildDHTAC();
+                const SOS = buildSOS();
 
-                // DQT: Quantization table (luminance, 8-bit precision)
-                const qtyValues = [
-                    16, 11, 10, 16, 24, 40, 51, 61,
-                    12, 12, 14, 19, 26, 58, 60, 55,
-                    14, 13, 14, 22, 35, 51, 61, 29,
-                    27, 30, 35, 43, 56, 54, 44, 41,
-                    49, 65, 74, 76, 70, 67, 68, 79,
-                    85, 90, 90, 90, 90, 90, 90, 90,
-                    90, 90, 90, 90, 90, 90, 90, 90
-                ];
-                const dqtData = Buffer.alloc(1 + 64);
-                dqtData[0] = 0x00;
-                qtyValues.forEach((v, i) => dqtData[1 + i] = v);
-                const dqtLength = Buffer.alloc(2);
-                dqtLength.writeUInt16BE(2 + dqtData.length, 0);
-                const dqt = Buffer.concat([Buffer.from([0xFF, 0xDB]), dqtLength, dqtData]);
+                // Build entropy-coded data (single scan; production validator
+                // does not support multiple SOS scans between SOS and EOI)
+                const dcCodes = buildHuffmanCodes(DC_LUMINANCE_BITS, DC_LUMINANCE_VALS);
+                const acCodes = buildHuffmanCodes(AC_LUMINANCE_BITS, AC_LUMINANCE_VALS);
 
-                // SOF2: Progressive DCT, 1x1, 8-bit, 1 component
-                const sof2Data = Buffer.alloc(7);
-                sof2Data[0] = 8; // precision
-                sof2Data.writeUInt16BE(height, 1);
-                sof2Data.writeUInt16BE(width, 3);
-                sof2Data[5] = 1; // number of components
-                sof2Data[6] = 0x11;
-                const sof2Length = Buffer.alloc(2);
-                sof2Length.writeUInt16BE(2 + sof2Data.length, 0);
-                const sof2 = Buffer.concat([Buffer.from([0xFF, 0xC2]), sof2Length, sof2Data]);
+                const dc = encodeDC(0, dcCodes);
+                const eob = encodeEOB(acCodes);
 
-                // DHT: Huffman table (DC, luminance)
-                const bits = [0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0];
-                const huffVal = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
-                const dhtData = Buffer.alloc(1 + 16 + huffVal.length);
-                dhtData[0] = 0x00;
-                bits.forEach((v, i) => dhtData[1 + i] = v);
-                huffVal.forEach((v, i) => dhtData[1 + 16 + i] = v);
-                const dhtLength = Buffer.alloc(2);
-                dhtLength.writeUInt16BE(2 + dhtData.length, 0);
-                const dht = Buffer.concat([Buffer.from([0xFF, 0xC4]), dhtLength, dhtData]);
+                const bitWriter = createBitWriter();
+                writeBits(bitWriter, dc.code, dc.length, dc.addBits, dc.addLength);
+                writeBits(bitWriter, eob.code, eob.length, eob.addBits, eob.addLength);
+                const entropy = finishBitWriter(bitWriter);
 
-                // SOS: Start of Scan
-                const sosData = Buffer.from([0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
-                const sosLength = Buffer.alloc(2);
-                sosLength.writeUInt16BE(2 + sosData.length, 0);
-                const sos = Buffer.concat([Buffer.from([0xFF, 0xDA]), sosLength, sosData]);
-
-                // Entropy-coded data
-                const entropyData = Buffer.from([0x0C, 0x01, 0x02, 0x03]);
-
-                // EOI
-                const eoi = Buffer.from([0xFF, 0xD9]);
-
-                return Buffer.concat([SOI, dqt, sof2, dht, sos, entropyData, eoi]);
+                const EOI = Buffer.from([0xFF, 0xD9]);
+                return Buffer.concat([SOI, DQT, SOF2, DHTDC, DHTAC, SOS, entropy, EOI]);
             }
 
             async function assertUploadRejectedJpeg(payload, expectedStatus, label, filename) {
