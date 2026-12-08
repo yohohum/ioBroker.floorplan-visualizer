@@ -1308,7 +1308,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const badPng = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]), buildValidPng(1, 1, 8, 2, 0, 0, 0).subarray(8)]);
                 const base64 = badPng.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'bad_sig.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'invalid PNG signature',
@@ -1324,7 +1324,7 @@ tests.integration(adapterDir, {
                 const corrupted = Buffer.from(png);
                 corrupted[ihdrChunkEnd - 1] ^= 0xFF;
                 const base64 = corrupted.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'bad_ihdr_crc.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'corrupted IHDR CRC',
@@ -1349,7 +1349,7 @@ tests.integration(adapterDir, {
                         const corrupted = Buffer.from(png);
                         corrupted[crcOffset] ^= 0xFF;
                         const base64 = corrupted.toString('base64');
-                        assertUploadRejectedWithNoSideEffects(
+                        await assertUploadRejectedWithNoSideEffects(
                             { filename: 'bad_idat_crc.png', base64Data: `data:image/png;base64,${base64}` },
                             400,
                             'corrupted IDAT CRC',
@@ -1368,7 +1368,7 @@ tests.integration(adapterDir, {
                 const corrupted = Buffer.from(png);
                 corrupted[corrupted.length - 1] ^= 0xFF;
                 const base64 = corrupted.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'bad_iend_crc.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'corrupted IEND CRC',
@@ -1386,7 +1386,7 @@ tests.integration(adapterDir, {
                 corrupted[10] = 0x00;
                 corrupted[11] = 0x0C; // wrong length (12 instead of 13)
                 const base64 = corrupted.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'bad_ihdr_len.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'invalid IHDR length',
@@ -1419,7 +1419,7 @@ tests.integration(adapterDir, {
                 }
                 const noIhdr = Buffer.concat([png.subarray(0, 8), png.subarray(idatStart, idatEnd), png.subarray(iendStart)]);
                 const base64 = noIhdr.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'no_ihdr.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'missing IHDR',
@@ -1446,7 +1446,7 @@ tests.integration(adapterDir, {
                 }
                 const noIdat = Buffer.concat(parts);
                 const base64 = noIdat.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'no_idat.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'missing IDAT',
@@ -1473,7 +1473,7 @@ tests.integration(adapterDir, {
                 }
                 const noIend = Buffer.concat(parts);
                 const base64 = noIend.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'no_iend.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'missing IEND',
@@ -1487,7 +1487,7 @@ tests.integration(adapterDir, {
                 // Truncate the file in the middle of IDAT data
                 const truncated = png.subarray(0, png.length - 5);
                 const base64 = truncated.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'truncated.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'truncated chunk',
@@ -1502,7 +1502,7 @@ tests.integration(adapterDir, {
                 const corrupted = Buffer.from(png);
                 corrupted.writeUInt32BE(0xFFFFFFFF, 8); // huge length
                 const base64 = corrupted.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'chunk_len_beyond.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'chunk length beyond buffer',
@@ -1531,7 +1531,7 @@ tests.integration(adapterDir, {
                 assert.isNotNull(ihdrChunk, 'IHDR chunk found for duplication test');
                 const dupIhdr = Buffer.concat([png.subarray(0, 8), ihdrChunk, png.subarray(8)]);
                 const base64 = dupIhdr.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'dup_ihdr.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'duplicate IHDR',
@@ -1559,7 +1559,7 @@ tests.integration(adapterDir, {
                 }
                 const reordered = Buffer.concat([png.subarray(0, 8), ihdr, iend, idat]);
                 const base64 = reordered.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'idat_after_iend.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'IDAT after IEND',
@@ -1572,7 +1572,7 @@ tests.integration(adapterDir, {
                 const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
                 const withExtra = Buffer.concat([png, Buffer.from([0x00, 0x00, 0x00, 0x00])]);
                 const base64 = withExtra.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'data_after_iend.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'data after IEND',
@@ -1584,7 +1584,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const png = buildValidPng(0, 1, 8, 2, 0, 0, 0);
                 const base64 = png.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'zero_width.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'zero width',
@@ -1596,7 +1596,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const png = buildValidPng(1, 0, 8, 2, 0, 0, 0);
                 const base64 = png.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'zero_height.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'zero height',
@@ -1608,7 +1608,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const png = buildValidPng(16385, 1, 8, 2, 0, 0, 0);
                 const base64 = png.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'oversized_dim.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'dimension exceeding 16384',
@@ -1621,7 +1621,7 @@ tests.integration(adapterDir, {
                 // 7000 x 7000 = 49M pixels > 40M
                 const png = buildValidPng(7000, 7000, 8, 2, 0, 0, 0);
                 const base64 = png.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'oversized_area.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'area exceeding 40M pixels',
@@ -1634,7 +1634,7 @@ tests.integration(adapterDir, {
                 // color type 2 (RGB) with bit depth 4 is invalid per PNG spec
                 const png = buildValidPng(1, 1, 4, 2, 0, 0, 0);
                 const base64 = png.toString('base64');
-                assertUploadRejectedWithNoSideEffects(
+                await assertUploadRejectedWithNoSideEffects(
                     { filename: 'invalid_bd_ct.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'invalid bit depth/color type',
@@ -1678,50 +1678,123 @@ tests.integration(adapterDir, {
             // === JPEG helpers ===
 
             function buildBaselineJpeg(width, height) {
-                // SOI
-                const soi = Buffer.from([0xFF, 0xD8]);
-                // SOF0: FF C0, length, precision, height, width, components
+                // Build a real minimal baseline JPEG:
+                // SOI + DQT + SOF0 + DHT + SOS + entropy data + EOI
+                const SOI = Buffer.from([0xFF, 0xD8]);
+
+                // DQT: Quantization table (luminance, 8-bit precision)
+                const qtyValues = [
+                    16, 11, 10, 16, 24, 40, 51, 61,
+                    12, 12, 14, 19, 26, 58, 60, 55,
+                    14, 13, 14, 22, 35, 51, 61, 29,
+                    27, 30, 35, 43, 56, 54, 44, 41,
+                    49, 65, 74, 76, 70, 67, 68, 79,
+                    85, 90, 90, 90, 90, 90, 90, 90,
+                    90, 90, 90, 90, 90, 90, 90, 90
+                ];
+                const dqtData = Buffer.alloc(1 + 64);
+                dqtData[0] = 0x00; // Pq=0 (8-bit), Tq=0 (luminance)
+                qtyValues.forEach((v, i) => dqtData[1 + i] = v);
+                const dqtLength = Buffer.alloc(2);
+                dqtLength.writeUInt16BE(2 + dqtData.length, 0);
+                const dqt = Buffer.concat([Buffer.from([0xFF, 0xDB]), dqtLength, dqtData]);
+
+                // SOF0: Baseline DCT, 1x1, 8-bit, 1 component
                 const sof0Data = Buffer.alloc(7);
                 sof0Data[0] = 8; // precision
                 sof0Data.writeUInt16BE(height, 1);
                 sof0Data.writeUInt16BE(width, 3);
-                sof0Data[5] = 1; // components
-                sof0Data[6] = 0x11; // component 1: H=1,V=1
+                sof0Data[5] = 1; // number of components
+                sof0Data[6] = 0x11; // component 1: H=1, V=1, Tq=0
                 const sof0Length = Buffer.alloc(2);
-                // Actually Ls includes itself: 2 + sof0Data.length
                 sof0Length.writeUInt16BE(2 + sof0Data.length, 0);
                 const sof0 = Buffer.concat([Buffer.from([0xFF, 0xC0]), sof0Length, sof0Data]);
-                // SOS: FF DA, length, num_components, component, Td/Ta, Ss, Se, Ah, Al
+
+                // DHT: Huffman table (DC, luminance)
+                const bits = [0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0];
+                const huffVal = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+                const dhtData = Buffer.alloc(1 + 16 + huffVal.length);
+                dhtData[0] = 0x00; // Tc=0 (DC), Th=0 (luminance)
+                bits.forEach((v, i) => dhtData[1 + i] = v);
+                huffVal.forEach((v, i) => dhtData[1 + 16 + i] = v);
+                const dhtLength = Buffer.alloc(2);
+                dhtLength.writeUInt16BE(2 + dhtData.length, 0);
+                const dht = Buffer.concat([Buffer.from([0xFF, 0xC4]), dhtLength, dhtData]);
+
+                // SOS: Start of Scan, 1 component
                 const sosData = Buffer.from([0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
                 const sosLength = Buffer.alloc(2);
                 sosLength.writeUInt16BE(2 + sosData.length, 0);
                 const sos = Buffer.concat([Buffer.from([0xFF, 0xDA]), sosLength, sosData]);
-                // EOI
+
+                // Entropy-coded data: minimal (no 0xFF bytes to avoid false markers)
+                const entropyData = Buffer.from([0x0C, 0x01, 0x02, 0x03]);
+
+                // EOI: End of Image
                 const eoi = Buffer.from([0xFF, 0xD9]);
-                return Buffer.concat([soi, sof0, sos, eoi]);
+
+                return Buffer.concat([SOI, dqt, sof0, dht, sos, entropyData, eoi]);
             }
 
             function buildProgressiveJpeg(width, height) {
-                // SOI
-                const soi = Buffer.from([0xFF, 0xD8]);
-                // SOF2: FF C2, length, precision, height, width, components
+                // Build a minimal progressive JPEG:
+                // SOI + DQT + SOF2 + DHT + SOS + entropy data + EOI
+                // Note: SOF2 (0xC2) is structurally accepted by the production validator.
+                // This fixture has a single scan; real progressive JPEGs have multiple scans.
+                const SOI = Buffer.from([0xFF, 0xD8]);
+
+                // DQT: Quantization table (luminance, 8-bit precision)
+                const qtyValues = [
+                    16, 11, 10, 16, 24, 40, 51, 61,
+                    12, 12, 14, 19, 26, 58, 60, 55,
+                    14, 13, 14, 22, 35, 51, 61, 29,
+                    27, 30, 35, 43, 56, 54, 44, 41,
+                    49, 65, 74, 76, 70, 67, 68, 79,
+                    85, 90, 90, 90, 90, 90, 90, 90,
+                    90, 90, 90, 90, 90, 90, 90, 90
+                ];
+                const dqtData = Buffer.alloc(1 + 64);
+                dqtData[0] = 0x00;
+                qtyValues.forEach((v, i) => dqtData[1 + i] = v);
+                const dqtLength = Buffer.alloc(2);
+                dqtLength.writeUInt16BE(2 + dqtData.length, 0);
+                const dqt = Buffer.concat([Buffer.from([0xFF, 0xDB]), dqtLength, dqtData]);
+
+                // SOF2: Progressive DCT, 1x1, 8-bit, 1 component
                 const sof2Data = Buffer.alloc(7);
                 sof2Data[0] = 8; // precision
                 sof2Data.writeUInt16BE(height, 1);
                 sof2Data.writeUInt16BE(width, 3);
-                sof2Data[5] = 1; // components
+                sof2Data[5] = 1; // number of components
                 sof2Data[6] = 0x11;
                 const sof2Length = Buffer.alloc(2);
                 sof2Length.writeUInt16BE(2 + sof2Data.length, 0);
                 const sof2 = Buffer.concat([Buffer.from([0xFF, 0xC2]), sof2Length, sof2Data]);
-                // SOS
+
+                // DHT: Huffman table (DC, luminance)
+                const bits = [0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0];
+                const huffVal = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+                const dhtData = Buffer.alloc(1 + 16 + huffVal.length);
+                dhtData[0] = 0x00;
+                bits.forEach((v, i) => dhtData[1 + i] = v);
+                huffVal.forEach((v, i) => dhtData[1 + 16 + i] = v);
+                const dhtLength = Buffer.alloc(2);
+                dhtLength.writeUInt16BE(2 + dhtData.length, 0);
+                const dht = Buffer.concat([Buffer.from([0xFF, 0xC4]), dhtLength, dhtData]);
+
+                // SOS: Start of Scan
                 const sosData = Buffer.from([0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]);
                 const sosLength = Buffer.alloc(2);
                 sosLength.writeUInt16BE(2 + sosData.length, 0);
                 const sos = Buffer.concat([Buffer.from([0xFF, 0xDA]), sosLength, sosData]);
+
+                // Entropy-coded data
+                const entropyData = Buffer.from([0x0C, 0x01, 0x02, 0x03]);
+
                 // EOI
                 const eoi = Buffer.from([0xFF, 0xD9]);
-                return Buffer.concat([soi, sof2, sos, eoi]);
+
+                return Buffer.concat([SOI, dqt, sof2, dht, sos, entropyData, eoi]);
             }
 
             async function assertUploadRejectedJpeg(payload, expectedStatus, label, filename) {
@@ -1758,7 +1831,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const badJpeg = Buffer.concat([Buffer.from([0x00, 0x00]), buildBaselineJpeg(1, 1).subarray(2)]);
                 const base64 = badJpeg.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'bad_sig.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'invalid JPEG signature',
@@ -1772,7 +1845,7 @@ tests.integration(adapterDir, {
                 // Remove SOF0: SOI + SOS + EOI
                 const noSof = Buffer.concat([jpeg.subarray(0, 2), jpeg.subarray(2 + 4 + 11)]);
                 const base64 = noSof.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'no_sof.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'missing SOF',
@@ -1799,7 +1872,7 @@ tests.integration(adapterDir, {
                 }
                 const noSos = Buffer.concat([jpeg.subarray(0, sofEnd), jpeg.subarray(jpeg.length - 2)]);
                 const base64 = noSos.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'no_sos.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'missing SOS',
@@ -1812,7 +1885,7 @@ tests.integration(adapterDir, {
                 const jpeg = buildBaselineJpeg(1, 1);
                 const noEoi = jpeg.subarray(0, jpeg.length - 2);
                 const base64 = noEoi.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'no_eoi.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'missing EOI',
@@ -1825,7 +1898,7 @@ tests.integration(adapterDir, {
                 const jpeg = buildBaselineJpeg(1, 1);
                 const truncated = jpeg.subarray(0, jpeg.length - 3);
                 const base64 = truncated.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'truncated_seg.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'truncated segment',
@@ -1841,7 +1914,7 @@ tests.integration(adapterDir, {
                 // SOF0 length is at offset 4-5 (after FF C0)
                 corrupted.writeUInt16BE(1, 4); // length = 1, but minimum is 8
                 const base64 = corrupted.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'short_len.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'segment length below minimum',
@@ -1855,7 +1928,7 @@ tests.integration(adapterDir, {
                 const corrupted = Buffer.from(jpeg);
                 corrupted.writeUInt16BE(0xFFFF, 4); // huge length
                 const base64 = corrupted.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'len_beyond.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'segment length beyond buffer',
@@ -1867,7 +1940,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const jpeg = buildBaselineJpeg(0, 0);
                 const base64 = jpeg.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'zero_dims.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'zero dimensions',
@@ -1879,7 +1952,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const jpeg = buildBaselineJpeg(16385, 1);
                 const base64 = jpeg.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'oversized_dim.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'dimension exceeding 16384',
@@ -1891,7 +1964,7 @@ tests.integration(adapterDir, {
                 this.timeout(30000);
                 const jpeg = buildBaselineJpeg(7000, 7000);
                 const base64 = jpeg.toString('base64');
-                assertUploadRejectedJpeg(
+                await assertUploadRejectedJpeg(
                     { filename: 'oversized_area.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
                     400,
                     'area exceeding 40M pixels',
