@@ -653,6 +653,7 @@ tests.integration(adapterDir, {
                         return { valid: false, error: 'Truncated chunk type' };
                     }
                     const chunkType = data.subarray(offset, offset + 4).toString('ascii');
+                    const chunkTypeStart = offset;
                     offset += 4;
 
                     // 4. Read chunk data
@@ -686,15 +687,34 @@ tests.integration(adapterDir, {
                             return { valid: false, error: 'IHDR must appear before IDAT/IEND' };
                         }
                         foundIhdr = true;
+                        // IHDR must be the first chunk immediately after signature
+                        if (chunkTypeStart !== 12) {
+                            return { valid: false, error: 'IHDR must be the first chunk after signature' };
+                        }
                         // Validate IHDR content (13 bytes, 1x1 RGB)
                         if (chunkLength !== 13) {
                             return { valid: false, error: 'IHDR length must be 13' };
                         }
-                        if (chunkData.readUInt32BE(0) !== 1 || chunkData.readUInt32BE(4) !== 1) {
-                            return { valid: false, error: 'IHDR dimensions must be 1x1' };
+                        if (chunkData.readUInt32BE(0) !== 1) {
+                            return { valid: false, error: 'IHDR width must be 1' };
                         }
-                        if (chunkData[8] !== 8 || chunkData[9] !== 2) {
-                            return { valid: false, error: 'IHDR must be 8-bit RGB' };
+                        if (chunkData.readUInt32BE(4) !== 1) {
+                            return { valid: false, error: 'IHDR height must be 1' };
+                        }
+                        if (chunkData[8] !== 8) {
+                            return { valid: false, error: 'IHDR bit depth must be 8' };
+                        }
+                        if (chunkData[9] !== 2) {
+                            return { valid: false, error: 'IHDR color type must be 2 (RGB)' };
+                        }
+                        if (chunkData[10] !== 0) {
+                            return { valid: false, error: 'IHDR compression method must be 0' };
+                        }
+                        if (chunkData[11] !== 0) {
+                            return { valid: false, error: 'IHDR filter method must be 0' };
+                        }
+                        if (chunkData[12] !== 0) {
+                            return { valid: false, error: 'IHDR interlace method must be 0' };
                         }
                     } else if (chunkType === 'IDAT') {
                         if (!foundIhdr) {
@@ -743,8 +763,9 @@ tests.integration(adapterDir, {
                 }
                 try {
                     const inflated = zlib.inflateSync(idatRaw);
-                    if (inflated.length < 4 || inflated[0] !== 0x00) {
-                        return { valid: false, error: 'IDAT inflated data invalid (bad filter byte)' };
+                    const expectedPixels = Buffer.from([0x00, 0xFF, 0x00, 0x00]);
+                    if (!inflated.equals(expectedPixels)) {
+                        return { valid: false, error: 'IDAT inflated pixel data does not match expected 1x1 RGB(255,0,0)' };
                     }
                 } catch (e) {
                     return { valid: false, error: `IDAT zlib decompression failed: ${e.message}` };
