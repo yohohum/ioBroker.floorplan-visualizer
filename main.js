@@ -884,11 +884,9 @@ class FloorplanVisualizer extends utils.Adapter {
      * and entropy-coded data after SOS.
      * @param {Buffer} data - JPEG file data
      * @returns {boolean}
-     */
     validateJpegStructure(data) {
+        console.error('validateJpegStructure CALLED with data length:', data.length);
         const MAX_DIMENSION = 16384;
-        const MAX_PIXELS = 40000000;
-        const MAX_MARKERS = 1000;
 
         // 1. Check SOI marker (FF D8)
         if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
@@ -903,12 +901,6 @@ class FloorplanVisualizer extends utils.Adapter {
         let markerCount = 0;
 
         while (offset < data.length - 1) {
-            // Safety: limit marker count to prevent infinite loops
-            markerCount++;
-            if (markerCount > MAX_MARKERS) {
-                return false;
-            }
-
             // Find next marker: byte stuffing means FF 00 is not a marker
             if (data[offset] !== 0xff) {
                 // Inside entropy-coded data (after SOS), skip byte
@@ -921,6 +913,12 @@ class FloorplanVisualizer extends utils.Adapter {
             }
 
             const marker = data[offset + 1];
+
+            // It's a real marker - count it
+            markerCount++;
+            if (markerCount > MAX_MARKERS) {
+                return false;
+            }
 
             // Skip byte-stuffed FF 00 (only valid inside entropy-coded data)
             if (marker === 0x00) {
@@ -1088,8 +1086,33 @@ class FloorplanVisualizer extends utils.Adapter {
                 // Skip past SOS segment into entropy-coded data.
                 // Continue the main loop to handle subsequent markers
                 // (another SOS for progressive JPEG, EOI, etc.).
-                offset = offset + 2 + sosDataLength;
+                offset = offset + sosDataLength;
                 inEntropyData = true;
+                continue;
+            }
+
+            // Skip to next marker for other segment types
+            offset += length;
+            // After processing a non-SOS marker between scans, we're no longer
+            // inside entropy-coded data
+            inEntropyData = false;
+        }
+
+        return false;
+    }
+                inEntropyData = true;
+                continue;
+            }
+
+            // Skip to next marker for other segment types
+            offset += 2 + length;
+            // After processing a non-SOS marker between scans, we're no longer
+            // inside entropy-coded data
+            inEntropyData = false;
+        }
+
+        return false;
+    }
                 continue;
             }
 
