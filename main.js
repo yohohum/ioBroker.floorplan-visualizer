@@ -1123,6 +1123,10 @@ class FloorplanVisualizer extends utils.Adapter {
                     }
                 } else {
                     // Progressive JPEG scan validation
+                    // Ah and Al must be in range 0-13 (values 14 and 15 are invalid per JPEG spec)
+                    if (ah > 13 || al > 13) {
+                        return false;
+                    }
                     // The very first SOS in a progressive JPEG is the initial scan: Ah must be 0
                     if (!firstSosSeen && ah !== 0) {
                         return false;

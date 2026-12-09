@@ -2765,6 +2765,143 @@ tests.integration(adapterDir, {
                 }
             });
 
+            /**
+             * Find the offset of the nth SOS marker in a JPEG buffer.
+             * @param {Buffer} jpeg - JPEG buffer
+             * @param {number} n - 1-based index of the SOS marker to find
+             * @returns {{sosOffset: number, ahAlOffset: number} | null}
+             */
+            function findNthSos(jpeg, n) {
+                let offset = 2;
+                let count = 0;
+                while (offset < jpeg.length - 1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        count++;
+                        if (count === n) {
+                            const ns = jpeg[offset + 4];
+                            const ahAlOffset = offset + 5 + 2 * ns + 2;
+                            return { sosOffset: offset, ahAlOffset };
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                return null;
+            }
+
+            it('should accept progressive JPEG with initial scan Ah=0 Al=13', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // SOS #1: initial DC scan Ah=0 Al=1 -> change Al to 13
+                const sos1 = findNthSos(jpeg, 1);
+                assert.isNotNull(sos1, 'First SOS found');
+                // SOS #7: refinement of DC coeff 0 Ah=1 Al=0 -> change to Ah=13 Al=12
+                const sos7 = findNthSos(jpeg, 7);
+                assert.isNotNull(sos7, '7th SOS found');
+
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sos1.ahAlOffset] = 0x0d; // Ah=0, Al=13 (in range)
+                corrupted[sos7.ahAlOffset] = 0xdc; // Ah=13, Al=12 (refinement: Ah=prev.Al=13, Al=Ah-1=12)
+
+                const base64 = corrupted.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'prog_ah0_al13.jpg');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'prog_ah0_al13.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Progressive JPEG with Ah=0 Al=13 should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/prog_ah0_al13.jpg', 'Url should be /uploads/prog_ah0_al13.jpg');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, corrupted.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, corrupted, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should reject progressive JPEG with initial scan Al=14', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                const sos1 = findNthSos(jpeg, 1);
+                assert.isNotNull(sos1, 'First SOS found');
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sos1.ahAlOffset] = 0x0e; // Ah=0, Al=14 (out of range)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_ah0_al14.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive initial scan with Al=14',
+                    'prog_ah0_al14.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with initial scan Al=15', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                const sos1 = findNthSos(jpeg, 1);
+                assert.isNotNull(sos1, 'First SOS found');
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sos1.ahAlOffset] = 0x0f; // Ah=0, Al=15 (out of range)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_ah0_al15.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive initial scan with Al=15',
+                    'prog_ah0_al15.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with Ah=14', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                const sos1 = findNthSos(jpeg, 1);
+                assert.isNotNull(sos1, 'First SOS found');
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sos1.ahAlOffset] = 0xe0; // Ah=14, Al=0 (out of range)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_ah14.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive scan with Ah=14',
+                    'prog_ah14.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with Ah=15', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                const sos1 = findNthSos(jpeg, 1);
+                assert.isNotNull(sos1, 'First SOS found');
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sos1.ahAlOffset] = 0xf0; // Ah=15, Al=0 (out of range)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_ah15.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive scan with Ah=15',
+                    'prog_ah15.jpg'
+                );
+            });
+
             // === JPEG success tests ===
 
             it('should accept valid baseline JPEG', async function () {
