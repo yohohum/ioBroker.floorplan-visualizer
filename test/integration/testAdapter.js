@@ -2313,6 +2313,205 @@ tests.integration(adapterDir, {
                 }
             });
 
+            // === Additional progressive scan regression tests ===
+
+            it('should reject progressive JPEG with refinement scan without initial scan', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // SOS #6 is a refinement scan for comp 1, coeffs 1-63.
+                // Change its Ah to 0 (making it look like an initial scan) but
+                // the coefficients were already initialized by SOS #2 and SOS #5.
+                // With per-coefficient tracking, this is a repeated initial scan,
+                // which is rejected because Ah=0 conflicts with the refinement path.
+                let offset = 2;
+                let sosCount = 0;
+                let targetSosOffset = -1;
+                while (offset < jpeg.length - 1 && targetSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        sosCount++;
+                        if (sosCount === 6) {
+                            targetSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(targetSosOffset, -1, '6th SOS (refinement scan) found in progressive fixture');
+                const ns = jpeg[targetSosOffset + 4];
+                const ahAlOffset = targetSosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x00; // Ah = 0 (initial scan marker) on already-initialized coefficients
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_refinement_without_init.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive refinement without proper initialization',
+                    'prog_refinement_without_init.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with repeated initial scan of same coefficient', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // SOS #1 initializes DC coeff 0 for comps 1,2,3 with Ah=0, Al=1.
+                // SOS #7 refines DC coeff 0 with Ah=1, Al=0.
+                // Change SOS #7's Ah back to 0: this is a repeated initial scan
+                // for already-initialized coefficients, which must be rejected.
+                let offset = 2;
+                let sosCount = 0;
+                let targetSosOffset = -1;
+                while (offset < jpeg.length - 1 && targetSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        sosCount++;
+                        if (sosCount === 7) {
+                            targetSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(targetSosOffset, -1, '7th SOS (refinement scan) found in progressive fixture');
+                const ns = jpeg[targetSosOffset + 4];
+                const ahAlOffset = targetSosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x00; // Ah = 0 = repeated initial scan
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_repeated_initial.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive repeated initial scan of same coefficient',
+                    'prog_repeated_initial.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with partially overlapping conflicting ranges', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // SOS #2 initializes comp 1, coeffs 1-5 with Ah=0, Al=2.
+                // Change SOS #3 (comp 3, coeffs 1-63, Ah=0, Al=1) to target comp 1
+                // with overlapping range coeffs 3-7. Coeffs 3-5 were already
+                // initialized by SOS #2, so this second Ah=0 scan conflicts.
+                // We change the component ID in SOS #3 from 3 to 1.
+                let offset = 2;
+                let sosCount = 0;
+                let targetSosOffset = -1;
+                while (offset < jpeg.length - 1 && targetSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        sosCount++;
+                        if (sosCount === 3) {
+                            targetSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(targetSosOffset, -1, '3rd SOS found in progressive fixture');
+                // Change component ID from 3 to 1 to create overlap with SOS #2's range
+                const corrupted = Buffer.from(jpeg);
+                corrupted[targetSosOffset + 5] = 1; // compId = 1 (overlaps with SOS #2)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_overlapping_ranges.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive partially overlapping conflicting ranges',
+                    'prog_overlapping_ranges.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with incorrect AC scan (Ss = 0)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // Find an AC scan (Se > 0) and set Ss = 0, which is invalid for AC scans.
+                let offset = 2;
+                let acSosOffset = -1;
+                while (offset < jpeg.length - 1 && acSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        const ns = jpeg[offset + 4];
+                        const se = jpeg[offset + 5 + 2 * ns + 1];
+                        if (se > 0) {
+                            acSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(acSosOffset, -1, 'AC scan (Se > 0) found in progressive fixture');
+                const ns = jpeg[acSosOffset + 4];
+                const corrupted = Buffer.from(jpeg);
+                corrupted[acSosOffset + 5 + 2 * ns] = 0; // Ss = 0 for AC scan
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_ac_ss_zero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive AC scan with Ss = 0',
+                    'prog_ac_ss_zero.jpg'
+                );
+            });
+
+            it('should reject JPEG with unsupported SOF marker (SOF3 lossless)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                // Change SOF0 (0xC0) to SOF3 (0xC3) - lossless JPEG, not supported
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xC3;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof3_lossless.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF3 lossless marker',
+                    'sof3_lossless.jpg'
+                );
+            });
+
+            it('should reject JPEG with unsupported SOF marker (SOF5 differential sequential)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                // Change SOF0 (0xC0) to SOF5 (0xC5) - differential sequential, not supported
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xC5;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof5_differential.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF5 differential sequential marker',
+                    'sof5_differential.jpg'
+                );
+            });
+
             // === JPEG success tests ===
 
             it('should accept valid baseline JPEG', async function () {

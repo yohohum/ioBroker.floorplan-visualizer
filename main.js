@@ -882,6 +882,14 @@ class FloorplanVisualizer extends utils.Adapter {
      * Validate JPEG structure by checking proper markers.
      * Handles byte stuffing (FF 00), restart markers (FFD0-FFD7),
      * and entropy-coded data after SOS.
+     *
+     * This is a structural validator: it checks marker ordering, segment
+     * lengths, SOS scan parameters (Ss/Se/Ah/Al), and progressive scan
+     * progression rules. It does NOT perform full entropy (Huffman/arithmetic)
+     * decoding, so it cannot guarantee that the entropy-coded data is fully
+     * decodable. DQT/DHT presence is not strictly enforced because some valid
+     * JPEG variants may embed tables differently; callers requiring full decode
+     * guarantees should use an independent JPEG decoder.
      * @param {Buffer} data - JPEG file data
      * @returns {boolean}
     */
@@ -889,6 +897,12 @@ class FloorplanVisualizer extends utils.Adapter {
         const MAX_DIMENSION = 16384;
         const MAX_PIXELS = 40000000;
         const MAX_MARKERS = 1000;
+
+        // Explicitly supported SOF marker types. All other SOF variants
+        // (lossless, arithmetic-coded, differential, extended, etc.) are
+        // rejected because this validator does not implement them.
+        const SUPPORTED_SEQUENTIAL_SOF = new Set([0xc0, 0xc1]); // SOF0, SOF1
+        const SUPPORTED_PROGRESSIVE_SOF = new Set([0xc2, 0xc6, 0xca, 0xce]); // SOF2, SOF6, SOF10, SOF14
 
         // 1. Check SOI marker (FF D8)
         if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
@@ -904,9 +918,10 @@ class FloorplanVisualizer extends utils.Adapter {
         const sofComponentIds = new Set();
         let numSofComponents = 0;
         let markerCount = 0;
-        // Progressive scan state: key = "${componentId}:${Ss}:${Se}"
-        // value = { initialized: boolean, lastAh: number, lastAl: number }
-        const progressiveScanState = new Map();
+        // Progressive per-coefficient state:
+        // key = "${componentId}:${coeffIndex}" (coeffIndex 0..63)
+        // value = { initialized: boolean, lastAl: number }
+        const coeffState = new Map();
 
         while (offset < data.length - 1) {
             // Find next marker: byte stuffing means FF 00 is not a marker
@@ -976,14 +991,23 @@ class FloorplanVisualizer extends utils.Adapter {
             }
 
             // Check for SOF markers (Start of Frame)
-            if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
+            // Explicitly supported types only; all other SOF variants are rejected.
+            const isSupportedSOF =
+                SUPPORTED_SEQUENTIAL_SOF.has(marker) ||
+                SUPPORTED_PROGRESSIVE_SOF.has(marker);
+            if (!isSupportedSOF &&
+                (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
                 (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+                // Unsupported SOF variant (lossless, arithmetic-coded, etc.)
+                return false;
+            }
+            if (isSupportedSOF) {
                 // SOF must come before SOS and cannot repeat
                 if (foundSof || foundSos) {
                     return false;
                 }
                 foundSof = true;
-                isProgressive = (marker === 0xc2 || marker === 0xc6 || marker === 0xca || marker === 0xce);
+                isProgressive = SUPPORTED_PROGRESSIVE_SOF.has(marker);
                 // SOF has at least 8 bytes of data (length >= 8)
                 if (length < 8) {
                     return false;
@@ -1115,20 +1139,29 @@ class FloorplanVisualizer extends utils.Adapter {
                         }
                     }
 
-                    // Track progressive coefficient state per (component, Ss, Se) range
-                    // to detect repeated or conflicting scan ranges.
+                    // Track progressive coefficient state per coefficient (0..63)
+                    // for each component independently. This detects repeated
+                    // initial scans and invalid refinement transitions even when
+                    // scan ranges partially overlap.
                     for (let i = 0; i < numScanComponents; i++) {
                         const compId = data[offset + 5 + 2 * i];
-                        const key = `${compId}:${ss}:${se}`;
-                        const prev = progressiveScanState.get(key);
-                        if (prev) {
-                            // Refinement scan for an already-initialized range:
-                            // Ah must equal the previous scan's Al for this range.
-                            if (ah !== prev.lastAl) {
-                                return false;
+                        for (let coeff = ss; coeff <= se; coeff++) {
+                            const key = `${compId}:${coeff}`;
+                            const prev = coeffState.get(key);
+                            if (!prev) {
+                                // Initial scan for this coefficient: Ah must be 0
+                                if (ah !== 0) {
+                                    return false;
+                                }
+                                coeffState.set(key, { initialized: true, lastAl: al });
+                            } else {
+                                // Refinement scan: Ah must equal the previous Al
+                                if (ah !== prev.lastAl) {
+                                    return false;
+                                }
+                                coeffState.set(key, { initialized: true, lastAl: al });
                             }
                         }
-                        progressiveScanState.set(key, { initialized: true, lastAh: ah, lastAl: al });
                     }
                 }
 
