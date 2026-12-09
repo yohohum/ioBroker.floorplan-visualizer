@@ -12,6 +12,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const cookieParser = require('cookie-parser');
 const session = require('express-session');
 const { DOMParser } = require('xmldom');
@@ -719,7 +720,15 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Validate PNG structure by checking full chunk structure and CRC.
+     * Validate PNG structure by checking full chunk structure, CRC, chunk order,
+     * chunk type names, PLTE rules, IDAT continuity, zlib decompression, filter
+     * bytes, and decompression bomb protection.
+     *
+     * This is a structural validator: it checks PNG container integrity and
+     * performs zlib decompression of IDAT data to verify the image data stream.
+     * It does NOT perform full PNG decoding (color conversion, interlace
+     * reconstruction, etc.). Callers requiring full decode guarantees should
+     * use an independent PNG decoder.
      * @param {Buffer} data - PNG file data
      * @returns {boolean}
      */
@@ -727,6 +736,7 @@ class FloorplanVisualizer extends utils.Adapter {
         const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
         const MAX_DIMENSION = 16384;
         const MAX_PIXELS = 40000000;
+        const MAX_CHUNK_LENGTH = 0x7FFFFFFF; // 2^31 - 1
 
         // 1. Check full PNG signature (8 bytes)
         if (data.length < 8 || !data.subarray(0, 8).equals(PNG_SIGNATURE)) {
@@ -735,8 +745,12 @@ class FloorplanVisualizer extends utils.Adapter {
 
         let offset = 8;
         let foundIhdr = false;
+        let foundPlte = false;
         let foundIdat = false;
         let foundIend = false;
+        let idatSequenceEnded = false; // Once non-IDAT seen after IDAT starts, no more IDAT
+        const idatChunks = []; // Collect IDAT data for zlib validation
+        let ihdrData = null;
 
         while (offset < data.length) {
             // 2. Read chunk length (4 bytes) with bounds check
@@ -746,12 +760,30 @@ class FloorplanVisualizer extends utils.Adapter {
             const chunkLength = data.readUInt32BE(offset);
             offset += 4;
 
+            // Reject chunk length > 2^31 - 1
+            if (chunkLength > MAX_CHUNK_LENGTH) {
+                return false;
+            }
+
             // 3. Read chunk type (4 bytes) with bounds check
             if (offset + 4 > data.length) {
                 return false;
             }
-            const chunkType = data.subarray(offset, offset + 4).toString('ascii');
+            const chunkTypeBuf = data.subarray(offset, offset + 4);
+            const chunkType = chunkTypeBuf.toString('ascii');
             offset += 4;
+
+            // Validate chunk type name: all 4 bytes ASCII letters, 3rd byte uppercase
+            if (!FloorplanVisualizer.isValidPngChunkType(chunkTypeBuf)) {
+                return false;
+            }
+
+            // Reject unknown critical chunks
+            if (FloorplanVisualizer.isPngChunkCritical(chunkTypeBuf) &&
+                chunkType !== 'IHDR' && chunkType !== 'PLTE' &&
+                chunkType !== 'IDAT' && chunkType !== 'IEND') {
+                return false;
+            }
 
             // 4. Read chunk data with bounds check
             if (offset + chunkLength > data.length) {
@@ -768,8 +800,7 @@ class FloorplanVisualizer extends utils.Adapter {
             offset += 4;
 
             // 6. Verify CRC covers type + data
-            const typeBuf = Buffer.from(chunkType, 'ascii');
-            const crcInput = Buffer.concat([typeBuf, chunkData]);
+            const crcInput = Buffer.concat([chunkTypeBuf, chunkData]);
             const actualCrc = FloorplanVisualizer.crc32(crcInput) >>> 0;
             if (actualCrc !== expectedCrc) {
                 return false;
@@ -777,13 +808,15 @@ class FloorplanVisualizer extends utils.Adapter {
 
             // 7. Track required chunks and validate order
             if (chunkType === 'IHDR') {
-                if (foundIhdr || foundIdat || foundIend) {
+                // IHDR must be first chunk, exactly once, before everything else
+                if (foundIhdr || foundPlte || foundIdat || foundIend) {
                     return false;
                 }
                 if (chunkLength !== 13) {
                     return false;
                 }
                 foundIhdr = true;
+                ihdrData = chunkData;
 
                 // Validate IHDR parameters
                 const width = chunkData.readUInt32BE(0);
@@ -817,13 +850,58 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (interlaceMethod !== 0 && interlaceMethod !== 1) {
                     return false;
                 }
+            } else if (chunkType === 'PLTE') {
+                // PLTE: at most once, after IHDR and before first IDAT
+                if (foundPlte || foundIdat || foundIend) {
+                    return false;
+                }
+                if (!foundIhdr) {
+                    return false;
+                }
+                foundPlte = true;
+
+                // Validate PLTE: length 3-768, multiple of 3
+                if (chunkLength < 3 || chunkLength > 768) {
+                    return false;
+                }
+                if (chunkLength % 3 !== 0) {
+                    return false;
+                }
+
+                const colorType = ihdrData[9];
+                const bitDepth = ihdrData[8];
+
+                if (colorType === 0 || colorType === 4) {
+                    // PLTE forbidden for grayscale and grayscale+alpha
+                    return false;
+                }
+                if (colorType === 3) {
+                    // PLTE required for indexed: entries <= 2^bitDepth
+                    const numEntries = chunkLength / 3;
+                    const maxEntries = 1 << bitDepth;
+                    if (numEntries > maxEntries) {
+                        return false;
+                    }
+                }
+                // colorType 2 and 6: PLTE optional, no extra constraints
+                if (colorType === 3 && !foundPlte) {
+                    // PLTE required for indexed color type
+                    return false;
+                }
             } else if (chunkType === 'IDAT') {
+                // IDAT: at least one, must come after IHDR
                 if (!foundIhdr || foundIend) {
                     return false;
                 }
+                // Once IDAT sequence has ended (non-IDAT seen after IDAT), no more IDAT
+                if (idatSequenceEnded) {
+                    return false;
+                }
                 foundIdat = true;
+                idatChunks.push(chunkData);
             } else if (chunkType === 'IEND') {
-                if (!foundIdat) {
+                // IEND: exactly once, after IDAT, length = 0
+                if (!foundIdat || foundIend) {
                     return false;
                 }
                 if (chunkLength !== 0) {
@@ -832,10 +910,20 @@ class FloorplanVisualizer extends utils.Adapter {
                 foundIend = true;
                 break;
             }
-            // Unknown chunks are skipped
+            // Unknown ancillary chunks are skipped
+
+            // Track if IDAT sequence has ended
+            if (foundIdat && !foundIend && chunkType !== 'IDAT') {
+                idatSequenceEnded = true;
+            }
         }
 
         if (!foundIhdr || !foundIdat || !foundIend) {
+            return false;
+        }
+
+        // PLTE required for indexed color type (colorType 3)
+        if (ihdrData[9] === 3 && !foundPlte) {
             return false;
         }
 
@@ -844,7 +932,212 @@ class FloorplanVisualizer extends utils.Adapter {
             return false;
         }
 
+        // 8. Validate IDAT data (zlib decompression)
+        const idatData = Buffer.concat(idatChunks);
+
+        // Calculate expected decompressed size from IHDR parameters
+        const width = ihdrData.readUInt32BE(0);
+        const height = ihdrData.readUInt32BE(4);
+        const bitDepth = ihdrData[8];
+        const colorType = ihdrData[9];
+        const interlaceMethod = ihdrData[12];
+
+        const expectedRawSize = FloorplanVisualizer.calculatePngRawSize(
+            width, height, bitDepth, colorType, interlaceMethod
+        );
+        if (expectedRawSize === null) {
+            return false;
+        }
+
+        // Decompression bomb protection: limit decompressed output size
+        const MAX_DECOMPRESSED = expectedRawSize * 2 + 1024;
+
+        let decompressed;
+        try {
+            decompressed = zlib.inflateSync(idatData, { maxOutput: MAX_DECOMPRESSED });
+        } catch (e) {
+            return false; // Corrupted or truncated zlib/DEFLATE stream
+        }
+
+        if (decompressed.length > MAX_DECOMPRESSED) {
+            return false;
+        }
+
+        // Validate decompressed size matches expected
+        if (interlaceMethod === 0) {
+            if (decompressed.length !== expectedRawSize) {
+                return false;
+            }
+            // Validate filter bytes (None=0, Sub=1, Up=2, Average=3, Paeth=4)
+            if (!FloorplanVisualizer.validatePngFilterBytes(
+                decompressed, width, height, bitDepth, colorType
+            )) {
+                return false;
+            }
+        } else {
+            // Adam7 interlace: validate size and filter bytes per pass
+            if (!FloorplanVisualizer.validatePngAdam7(
+                decompressed, width, height, bitDepth, colorType
+            )) {
+                return false;
+            }
+        }
+
         return true;
+    }
+
+    /**
+     * Get number of channels for a PNG color type.
+     * @param {number} colorType - PNG color type
+     * @returns {number} Number of channels (0 if invalid)
+     */
+    static getPngChannels(colorType) {
+        switch (colorType) {
+        case 0: return 1; // grayscale
+        case 2: return 3; // RGB
+        case 3: return 1; // indexed (palette)
+        case 4: return 2; // grayscale + alpha
+        case 6: return 4; // RGBA
+        default: return 0;
+        }
+    }
+
+    /**
+     * Validate PNG chunk type name per specification.
+     * All 4 bytes must be ASCII letters (A-Z or a-z).
+     * The 3rd byte (reserved bit) must be uppercase (A-Z).
+     * @param {Buffer} typeBuf - 4-byte chunk type
+     * @returns {boolean}
+     */
+    static isValidPngChunkType(typeBuf) {
+        if (typeBuf.length !== 4) return false;
+        for (let i = 0; i < 4; i++) {
+            const c = typeBuf[i];
+            if (!((c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A))) {
+                return false;
+            }
+        }
+        // 3rd byte (reserved bit) must be uppercase (A-Z)
+        if (typeBuf[2] < 0x41 || typeBuf[2] > 0x5A) return false;
+        return true;
+    }
+
+    /**
+     * Check if a PNG chunk type is critical (first byte's bit 5 = 0).
+     * @param {Buffer} typeBuf - 4-byte chunk type
+     * @returns {boolean}
+     */
+    static isPngChunkCritical(typeBuf) {
+        return (typeBuf[0] & 0x20) === 0;
+    }
+
+    /**
+     * Calculate expected raw (decompressed) image data size for PNG.
+     * @param {number} width - Image width
+     * @param {number} height - Image height
+     * @param {number} bitDepth - Bit depth per channel
+     * @param {number} colorType - PNG color type
+     * @param {number} interlaceMethod - 0 = none, 1 = Adam7
+     * @returns {number|null} Expected raw size in bytes, or null if invalid
+     */
+    static calculatePngRawSize(width, height, bitDepth, colorType, interlaceMethod) {
+        const channels = FloorplanVisualizer.getPngChannels(colorType);
+        if (channels === 0) return null;
+        const bitsPerPixel = bitDepth * channels;
+
+        if (interlaceMethod === 0) {
+            const bytesPerScanline = Math.ceil((width * bitsPerPixel) / 8);
+            return height * (1 + bytesPerScanline); // 1 filter byte per scanline
+        } else if (interlaceMethod === 1) {
+            // Adam7 interlace: 7 passes
+            const passes = [
+                { xStart: 0, yStart: 0, xStep: 8, yStep: 8 },
+                { xStart: 4, yStart: 0, xStep: 8, yStep: 8 },
+                { xStart: 0, yStart: 4, xStep: 4, yStep: 8 },
+                { xStart: 2, yStart: 0, xStep: 4, yStep: 4 },
+                { xStart: 0, yStart: 2, xStep: 2, yStep: 4 },
+                { xStart: 4, yStart: 1, xStep: 2, yStep: 2 },
+                { xStart: 0, yStart: 1, xStep: 1, yStep: 2 },
+            ];
+            let totalSize = 0;
+            for (const pass of passes) {
+                const passWidth = Math.max(0, Math.ceil((width - pass.xStart) / pass.xStep));
+                const passHeight = Math.max(0, Math.ceil((height - pass.yStart) / pass.yStep));
+                if (passWidth === 0 || passHeight === 0) continue;
+                const passBytesPerScanline = Math.ceil((passWidth * bitsPerPixel) / 8);
+                totalSize += passHeight * (1 + passBytesPerScanline);
+            }
+            return totalSize;
+        }
+        return null;
+    }
+
+    /**
+     * Validate PNG filter bytes in decompressed image data (non-interlaced).
+     * Each scanline starts with a filter byte (0=None, 1=Sub, 2=Up, 3=Average, 4=Paeth).
+     * @param {Buffer} data - Decompressed image data
+     * @param {number} width - Image width
+     * @param {number} height - Image height
+     * @param {number} bitDepth - Bit depth per channel
+     * @param {number} colorType - PNG color type
+     * @returns {boolean}
+     */
+    static validatePngFilterBytes(data, width, height, bitDepth, colorType) {
+        const channels = FloorplanVisualizer.getPngChannels(colorType);
+        const bitsPerPixel = bitDepth * channels;
+        const bytesPerScanline = Math.ceil((width * bitsPerPixel) / 8);
+        const scanlineSize = 1 + bytesPerScanline;
+
+        let pos = 0;
+        for (let y = 0; y < height; y++) {
+            if (pos >= data.length) return false;
+            const filterType = data[pos];
+            if (filterType > 4) return false;
+            pos += scanlineSize;
+        }
+        return pos === data.length;
+    }
+
+    /**
+     * Validate PNG Adam7 interlaced decompressed data.
+     * Validates filter bytes for each of the 7 passes.
+     * @param {Buffer} data - Decompressed image data
+     * @param {number} width - Image width
+     * @param {number} height - Image height
+     * @param {number} bitDepth - Bit depth per channel
+     * @param {number} colorType - PNG color type
+     * @returns {boolean}
+     */
+    static validatePngAdam7(data, width, height, bitDepth, colorType) {
+        const channels = FloorplanVisualizer.getPngChannels(colorType);
+        const bitsPerPixel = bitDepth * channels;
+
+        const passes = [
+            { xStart: 0, yStart: 0, xStep: 8, yStep: 8 },
+            { xStart: 4, yStart: 0, xStep: 8, yStep: 8 },
+            { xStart: 0, yStart: 4, xStep: 4, yStep: 8 },
+            { xStart: 2, yStart: 0, xStep: 4, yStep: 4 },
+            { xStart: 0, yStart: 2, xStep: 2, yStep: 4 },
+            { xStart: 4, yStart: 1, xStep: 2, yStep: 2 },
+            { xStart: 0, yStart: 1, xStep: 1, yStep: 2 },
+        ];
+
+        let pos = 0;
+        for (const pass of passes) {
+            const passWidth = Math.max(0, Math.ceil((width - pass.xStart) / pass.xStep));
+            const passHeight = Math.max(0, Math.ceil((height - pass.yStart) / pass.yStep));
+            if (passWidth === 0 || passHeight === 0) continue;
+            const passBytesPerScanline = Math.ceil((passWidth * bitsPerPixel) / 8);
+            const passScanlineSize = 1 + passBytesPerScanline;
+
+            for (let y = 0; y < passHeight; y++) {
+                if (pos + passScanlineSize > data.length) return false;
+                const filterType = data[pos];
+                if (filterType > 4) return false;
+                pos += passScanlineSize;
+            }
+        }
+        return pos === data.length;
     }
 
     /**

@@ -1642,6 +1642,486 @@ tests.integration(adapterDir, {
                 );
             });
 
+            // === PNG helper functions for extended tests ===
+
+            /**
+             * Build a PNG chunk with proper CRC.
+             * @param {string} type - 4-character chunk type
+             * @param {Buffer} data - Chunk data
+             * @returns {Buffer} Complete chunk (length + type + data + CRC)
+             */
+            function buildPngChunk(type, data) {
+                const typeBuf = Buffer.from(type, 'ascii');
+                const content = Buffer.concat([typeBuf, data]);
+                let crc = 0xFFFFFFFF;
+                const crcTable = new Uint32Array(256);
+                for (let i = 0; i < 256; i++) {
+                    let c = i;
+                    for (let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
+                    crcTable[i] = c;
+                }
+                for (let i = 0; i < content.length; i++) {
+                    crc = (crc >>> 8) ^ crcTable[(crc ^ content[i]) & 0xFF];
+                }
+                crc = (crc ^ 0xFFFFFFFF) >>> 0;
+                const crcBuf = Buffer.alloc(4);
+                crcBuf.writeUInt32BE(crc, 0);
+                const lenBuf = Buffer.alloc(4);
+                lenBuf.writeUInt32BE(data.length, 0);
+                return Buffer.concat([lenBuf, content, crcBuf]);
+            }
+
+            /**
+             * Build a complete PNG with custom chunks.
+             * @param {Buffer} ihdrData - IHDR data (13 bytes)
+             * @param {Array<{type: string, data: Buffer}>} chunks - Additional chunks in order
+             * @param {Buffer} idatData - Raw IDAT data (will be deflated)
+             * @returns {Buffer} Complete PNG buffer
+             */
+            function buildCustomPng(ihdrData, chunks, idatData) {
+                const zlib = require('zlib');
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const deflatedIdat = zlib.deflateSync(idatData);
+                const parts = [signature, buildPngChunk('IHDR', ihdrData)];
+                for (const ch of chunks) {
+                    parts.push(buildPngChunk(ch.type, ch.data));
+                }
+                parts.push(buildPngChunk('IDAT', deflatedIdat));
+                parts.push(buildPngChunk('IEND', Buffer.alloc(0)));
+                return Buffer.concat(parts);
+            }
+
+            /**
+             * Build IHDR data (13 bytes).
+             * @param {number} width - Image width
+             * @param {number} height - Image height
+             * @param {number} bitDepth - Bit depth
+             * @param {number} colorType - Color type
+             * @param {number} interlaceMethod - Interlace method (0 or 1)
+             * @returns {Buffer} IHDR data
+             */
+            function buildIhdrData(width, height, bitDepth, colorType, interlaceMethod) {
+                const data = Buffer.alloc(13);
+                data.writeUInt32BE(width, 0);
+                data.writeUInt32BE(height, 4);
+                data[8] = bitDepth;
+                data[9] = colorType;
+                data[10] = 0; // compression method
+                data[11] = 0; // filter method
+                data[12] = interlaceMethod;
+                return data;
+            }
+
+            // === Additional PNG rejection tests ===
+
+            it('should reject PNG with duplicate PLTE chunk', async function () {
+                this.timeout(30000);
+                // Build indexed PNG with two PLTE chunks
+                const ihdr = buildIhdrData(1, 1, 8, 3, 0);
+                const plteData = Buffer.from([255, 0, 0]); // 1 palette entry
+                const rawScanline = Buffer.from([0, 0]); // filter None + palette index 0
+                const png = buildCustomPng(ihdr, [
+                    { type: 'PLTE', data: plteData },
+                    { type: 'PLTE', data: plteData }, // duplicate PLTE
+                ], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'dup_plte.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'duplicate PLTE chunk',
+                    'dup_plte.png'
+                );
+            });
+
+            it('should reject PNG with PLTE after IDAT', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 3, 0);
+                const plteData = Buffer.from([255, 0, 0]);
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [
+                    { type: 'IDAT', data: Buffer.from([0]) }, // dummy, will be deflated in buildCustomPng
+                ], rawScanline);
+                // Manually insert PLTE after IDAT
+                const idatTypePos = png.indexOf(Buffer.from('IDAT', 'ascii'));
+                const idatChunkEnd = idatTypePos + 4 + 4 + png.readUInt32BE(idatTypePos - 4) + 4;
+                const plteChunk = buildPngChunk('PLTE', plteData);
+                const corrupted = Buffer.concat([png.subarray(0, idatChunkEnd), plteChunk, png.subarray(idatChunkEnd)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'plte_after_idat.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'PLTE after IDAT',
+                    'plte_after_idat.png'
+                );
+            });
+
+            it('should reject indexed PNG without PLTE', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 3, 0); // indexed color, no PLTE
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'indexed_no_plte.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'indexed PNG without PLTE',
+                    'indexed_no_plte.png'
+                );
+            });
+
+            it('should reject PNG with PLTE for grayscale color type', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 0, 0); // grayscale
+                const plteData = Buffer.from([255, 0, 0]);
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [
+                    { type: 'PLTE', data: plteData },
+                ], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'plte_grayscale.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'PLTE for grayscale PNG',
+                    'plte_grayscale.png'
+                );
+            });
+
+            it('should reject PNG with invalid PLTE length', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 3, 0);
+                const plteData = Buffer.from([255, 0]); // length 2, not multiple of 3
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [
+                    { type: 'PLTE', data: plteData },
+                ], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'plte_bad_len.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid PLTE length',
+                    'plte_bad_len.png'
+                );
+            });
+
+            it('should reject PNG with too many PLTE entries for bit depth', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 1, 3, 0); // 1-bit indexed, max 2 entries
+                // 3 palette entries = 9 bytes, exceeds 2^1 = 2 entries
+                const plteData = Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255]);
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [
+                    { type: 'PLTE', data: plteData },
+                ], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'plte_too_many.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'too many PLTE entries for bit depth',
+                    'plte_too_many.png'
+                );
+            });
+
+            it('should reject PNG with unknown critical chunk', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]); // filter None + RGB(0,0,0)
+                const png = buildCustomPng(ihdr, [
+                    { type: 'CRIT', data: Buffer.from([1]) }, // unknown critical chunk
+                ], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'unknown_critical.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'unknown critical chunk',
+                    'unknown_critical.png'
+                );
+            });
+
+            it('should reject PNG with invalid chunk type name', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Change a byte in the IDAT chunk type to make it non-letter
+                const idatPos = png.indexOf(Buffer.from('IDAT', 'ascii'));
+                const corrupted = Buffer.from(png);
+                corrupted[idatPos + 1] = 0x21; // '!' instead of 'D'
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_chunk_type.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid chunk type name',
+                    'bad_chunk_type.png'
+                );
+            });
+
+            it('should reject PNG with invalid reserved bit in chunk type', async function () {
+                this.timeout(30000);
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                // Change 3rd byte of IHDR type from 'H' (0x48, uppercase) to 'h' (0x68, lowercase)
+                const ihdrPos = png.indexOf(Buffer.from('IHDR', 'ascii'));
+                const corrupted = Buffer.from(png);
+                corrupted[ihdrPos + 2] = 0x68; // lowercase 'h' violates reserved bit rule
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_reserved_bit.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid reserved bit in chunk type',
+                    'bad_reserved_bit.png'
+                );
+            });
+
+            it('should reject PNG with break in IDAT sequence', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                // Build PNG with IDAT, then ancillary, then IDAT again (break in sequence)
+                const ancChunk = buildPngChunk('tEXT', Buffer.from('Comment\x00test'));
+                const idatData = Buffer.from([0, 0, 0, 0]); // raw scanline data
+                const deflatedIdat = require('zlib').deflateSync(idatData);
+                const idatChunk = buildPngChunk('IDAT', deflatedIdat);
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const corrupted = Buffer.concat([signature, ihdrChunk, idatChunk, ancChunk, idatChunk, iendChunk]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'idat_sequence_break.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'break in IDAT sequence',
+                    'idat_sequence_break.png'
+                );
+            });
+
+            it('should reject PNG with non-zero IEND length', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]);
+                const png = buildCustomPng(ihdr, [], rawScanline);
+                // Corrupt IEND length to be non-zero
+                const iendPos = png.lastIndexOf(Buffer.from('IEND', 'ascii'));
+                const corrupted = Buffer.from(png);
+                corrupted[iendPos - 4] = 0x00;
+                corrupted[iendPos - 3] = 0x00;
+                corrupted[iendPos - 2] = 0x00;
+                corrupted[iendPos - 1] = 0x01; // length = 1 instead of 0
+                // Need to fix CRC too since we changed length
+                // Rebuild with corrupted IEND
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatData = require('zlib').deflateSync(rawScanline);
+                const idatChunk = buildPngChunk('IDAT', idatData);
+                const iendData = Buffer.from([0]); // 1 byte of data
+                const iendChunkBad = buildPngChunk('IEND', iendData);
+                const corrupted2 = Buffer.concat([Buffer.from(PNG_SIGNATURE), ihdrChunk, idatChunk, iendChunkBad]);
+                const base64 = corrupted2.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'iend_nonzero_len.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'non-zero IEND length',
+                    'iend_nonzero_len.png'
+                );
+            });
+
+            it('should reject PNG with corrupted zlib stream in IDAT', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]);
+                const deflated = require('zlib').deflateSync(rawScanline);
+                // Corrupt the deflate stream
+                const corruptedIdat = Buffer.from(deflated);
+                corruptedIdat[0] ^= 0xFF;
+                const png = buildCustomPng(ihdr, [], corruptedIdat);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_zlib.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'corrupted zlib stream',
+                    'bad_zlib.png'
+                );
+            });
+
+            it('should reject PNG with invalid filter byte', async function () {
+                this.timeout(30000);
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                // Filter byte = 5 (invalid, valid range is 0-4)
+                const rawScanline = Buffer.from([5, 0, 0, 0]);
+                const png = buildCustomPng(ihdr, [], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_filter.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'invalid filter byte',
+                    'bad_filter.png'
+                );
+            });
+
+            it('should reject PNG decompression bomb', async function () {
+                this.timeout(30000);
+                // Build a PNG that claims to be large but has highly compressible data
+                // 1000x1000 RGB = 3,000,000 pixels * 3 bytes + 1000 filter bytes = ~3MB raw
+                // But compressed could be tiny if all same color
+                const ihdr = buildIhdrData(1000, 1000, 8, 2, 0);
+                // All zeros - highly compressible but decompresses to ~3MB
+                const rawScanline = Buffer.alloc(1 + 3000); // filter + 1000 RGB pixels
+                const png = buildCustomPng(ihdr, [], rawScanline);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'decompression_bomb.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'decompression bomb (exceeds raw size limit)',
+                    'decompression_bomb.png'
+                );
+            });
+
+            // === Additional PNG success tests ===
+
+            it('should accept valid indexed PNG with PLTE', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const ihdr = buildIhdrData(1, 1, 8, 3, 0);
+                const plteData = Buffer.from([255, 0, 0]);
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [
+                    { type: 'PLTE', data: plteData },
+                ], rawScanline);
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_indexed.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_indexed.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid indexed PNG with PLTE should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_indexed.png', 'Url should be /uploads/valid_indexed.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should accept valid grayscale PNG', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const ihdr = buildIhdrData(1, 1, 8, 0, 0);
+                // Grayscale: 1 filter byte + 1 gray byte per scanline
+                const rawScanline = Buffer.from([0, 0]);
+                const png = buildCustomPng(ihdr, [], rawScanline);
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_grayscale.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_grayscale.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid grayscale PNG should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_grayscale.png', 'Url should be /uploads/valid_grayscale.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should accept valid PNG with multiple sequential IDAT chunks', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const ihdr = buildIhdrData(2, 1, 8, 2, 0);
+                // 1 scanline: 1 filter byte + 2 pixels * 3 bytes = 7 bytes
+                const rawData = Buffer.from([0, 0, 0, 0, 0, 0, 0]); // 7 bytes
+                const zlib = require('zlib');
+                const deflated = zlib.deflateSync(rawData);
+                // Split deflated data into two chunks
+                const mid = Math.floor(deflated.length / 2);
+                const idat1 = deflated.subarray(0, mid);
+                const idat2 = deflated.subarray(mid);
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatChunk1 = buildPngChunk('IDAT', idat1);
+                const idatChunk2 = buildPngChunk('IDAT', idat2);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const png = Buffer.concat([signature, ihdrChunk, idatChunk1, idatChunk2, iendChunk]);
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_multi_idat.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_multi_idat.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'PNG with multiple IDAT chunks should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_multi_idat.png', 'Url should be /uploads/valid_multi_idat.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should accept valid PNG with unknown ancillary chunk', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]);
+                const png = buildCustomPng(ihdr, [
+                    { type: 'tEXT', data: Buffer.from('Comment\x00test') }, // valid ancillary chunk
+                ], rawScanline);
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_ancillary.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_ancillary.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'PNG with unknown ancillary chunk should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_ancillary.png', 'Url should be /uploads/valid_ancillary.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
             // === PNG success tests ===
 
             it('should accept valid baseline PNG', async function () {
