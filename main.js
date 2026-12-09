@@ -898,11 +898,15 @@ class FloorplanVisualizer extends utils.Adapter {
         const MAX_PIXELS = 40000000;
         const MAX_MARKERS = 1000;
 
-        // Explicitly supported SOF marker types. All other SOF variants
-        // (lossless, arithmetic-coded, differential, extended, etc.) are
+        // Explicitly supported SOF marker types.
+        // SOF0 (0xC0) — baseline sequential DCT.
+        // SOF1 (0xC1) — extended sequential DCT.
+        // SOF2 (0xC2) — progressive DCT.
+        // All other SOF variants (SOF3 lossless, SOF5 differential, SOF6/SOF10/SOF14
+        // arithmetic-coded differential, SOF9 extended arithmetic, SOF13 etc.) are
         // rejected because this validator does not implement them.
         const SUPPORTED_SEQUENTIAL_SOF = new Set([0xc0, 0xc1]); // SOF0, SOF1
-        const SUPPORTED_PROGRESSIVE_SOF = new Set([0xc2, 0xc6, 0xca, 0xce]); // SOF2, SOF6, SOF10, SOF14
+        const SUPPORTED_PROGRESSIVE_SOF = new Set([0xc2]); // SOF2 only
 
         // 1. Check SOI marker (FF D8)
         if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
@@ -992,16 +996,14 @@ class FloorplanVisualizer extends utils.Adapter {
 
             // Check for SOF markers (Start of Frame)
             // Explicitly supported types only; all other SOF variants are rejected.
-            const isSupportedSOF =
-                SUPPORTED_SEQUENTIAL_SOF.has(marker) ||
-                SUPPORTED_PROGRESSIVE_SOF.has(marker);
-            if (!isSupportedSOF &&
+            const isSOFMarker =
                 (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
-                (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
+                (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf);
+            if (isSOFMarker && !SUPPORTED_SEQUENTIAL_SOF.has(marker) && !SUPPORTED_PROGRESSIVE_SOF.has(marker)) {
                 // Unsupported SOF variant (lossless, arithmetic-coded, etc.)
                 return false;
             }
-            if (isSupportedSOF) {
+            if (isSOFMarker) {
                 // SOF must come before SOS and cannot repeat
                 if (foundSof || foundSos) {
                     return false;
@@ -1140,9 +1142,8 @@ class FloorplanVisualizer extends utils.Adapter {
                     }
 
                     // Track progressive coefficient state per coefficient (0..63)
-                    // for each component independently. This detects repeated
-                    // initial scans and invalid refinement transitions even when
-                    // scan ranges partially overlap.
+                    // for each component independently.
+                    // value = { initialized: boolean, lastAh: number, lastAl: number }
                     for (let i = 0; i < numScanComponents; i++) {
                         const compId = data[offset + 5 + 2 * i];
                         for (let coeff = ss; coeff <= se; coeff++) {
@@ -1153,13 +1154,21 @@ class FloorplanVisualizer extends utils.Adapter {
                                 if (ah !== 0) {
                                     return false;
                                 }
-                                coeffState.set(key, { initialized: true, lastAl: al });
+                                coeffState.set(key, { initialized: true, lastAh: ah, lastAl: al });
                             } else {
-                                // Refinement scan: Ah must equal the previous Al
+                                // Refinement scan: coefficient must already be initialized
+                                if (!prev.initialized) {
+                                    return false;
+                                }
+                                // Ah must equal the previous Al
                                 if (ah !== prev.lastAl) {
                                     return false;
                                 }
-                                coeffState.set(key, { initialized: true, lastAl: al });
+                                // Al must equal Ah - 1 (successive approximation steps down by 1)
+                                if (al !== ah - 1) {
+                                    return false;
+                                }
+                                coeffState.set(key, { initialized: true, lastAh: ah, lastAl: al });
                             }
                         }
                     }

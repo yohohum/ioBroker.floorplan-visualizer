@@ -1766,6 +1766,70 @@ tests.integration(adapterDir, {
                 return progressiveLongFixture;
             }
 
+            /**
+             * Measure the length of the longest entropy-coded scan in a JPEG buffer.
+             * Walks the marker structure and, for each SOS segment, counts the bytes
+             * until the next marker or EOI (skipping FF 00 byte stuffing).
+             * @param {Buffer} jpeg - JPEG buffer
+             * @returns {number} Length in bytes of the longest entropy-coded scan
+             */
+            function measureLongestEntropyScan(jpeg) {
+                let offset = 2;
+                let longest = 0;
+                while (offset < jpeg.length - 1) {
+                    if (jpeg[offset] !== 0xff) {
+                        offset++;
+                        continue;
+                    }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) {
+                        offset += 2;
+                        continue;
+                    }
+                    if (marker === 0xd8) {
+                        offset += 2;
+                        continue;
+                    }
+                    if (marker === 0xd9) {
+                        break;
+                    }
+                    if (marker >= 0xd0 && marker <= 0xd7) {
+                        offset += 2;
+                        continue;
+                    }
+                    if (marker === 0x01) {
+                        offset += 2;
+                        continue;
+                    }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        const segEnd = offset + 2 + length;
+                        let scanEnd = segEnd;
+                        while (scanEnd < jpeg.length - 1) {
+                            if (jpeg[scanEnd] === 0xff) {
+                                const m2 = jpeg[scanEnd + 1];
+                                if (m2 === 0x00) {
+                                    scanEnd += 2;
+                                    continue;
+                                }
+                                if (m2 === 0xd9) break;
+                                if (m2 >= 0xd0 && m2 <= 0xd7) {
+                                    scanEnd += 2;
+                                    continue;
+                                }
+                                break;
+                            }
+                            scanEnd++;
+                        }
+                        const entropyLen = scanEnd - segEnd;
+                        if (entropyLen > longest) longest = entropyLen;
+                    }
+                    offset += 2 + length;
+                }
+                return longest;
+            }
+
             async function assertUploadRejectedJpeg(payload, expectedStatus, label, filename) {
                 const axios = require('axios');
                 const serverReady = await waitForServer(8083, 30000);
@@ -2512,6 +2576,195 @@ tests.integration(adapterDir, {
                 );
             });
 
+            it('should reject JPEG with unsupported SOF marker (SOF6 arithmetic-coded progressive)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xC6;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof6_arith_progressive.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF6 arithmetic-coded progressive marker',
+                    'sof6_arith_progressive.jpg'
+                );
+            });
+
+            it('should reject JPEG with unsupported SOF marker (SOF9 extended arithmetic sequential)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xC9;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof9_ext_arith_seq.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF9 extended arithmetic sequential marker',
+                    'sof9_ext_arith_seq.jpg'
+                );
+            });
+
+            it('should reject JPEG with unsupported SOF marker (SOF10 arithmetic-coded progressive)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xCA;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof10_arith_progressive.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF10 arithmetic-coded progressive marker',
+                    'sof10_arith_progressive.jpg'
+                );
+            });
+
+            it('should reject JPEG with unsupported SOF marker (SOF13 lossless extended)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xCD;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof13_lossless_ext.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF13 lossless extended marker',
+                    'sof13_lossless_ext.jpg'
+                );
+            });
+
+            it('should reject JPEG with unsupported SOF marker (SOF14 arithmetic-coded progressive)', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sofOffset = jpeg.indexOf(Buffer.from([0xFF, 0xC0]));
+                const corrupted = Buffer.from(jpeg);
+                corrupted[sofOffset + 1] = 0xCE;
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'sof14_arith_progressive.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'unsupported SOF14 arithmetic-coded progressive marker',
+                    'sof14_arith_progressive.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with refinement Al != Ah - 1', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // SOS #6 refines comp 1 coeffs 1-63 with Ah=2, Al=1.
+                // Change Al to 0 (should be 1 = Ah - 1).
+                let offset = 2;
+                let sosCount = 0;
+                let targetSosOffset = -1;
+                while (offset < jpeg.length - 1 && targetSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        sosCount++;
+                        if (sosCount === 6) {
+                            targetSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(targetSosOffset, -1, '6th SOS (refinement scan) found in progressive fixture');
+                const ns = jpeg[targetSosOffset + 4];
+                const ahAlOffset = targetSosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x20; // Ah=2, Al=0 but should be Al=1 (Ah-1)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_refinement_bad_al.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive refinement scan with Al != Ah - 1',
+                    'prog_refinement_bad_al.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with refinement without initial scan at prev Al = 0', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // SOS #7 refines DC coeff 0 with Ah=1, Al=0.
+                // Change it to Ah=0, Al=0: this looks like an initial scan
+                // but the coefficient was already initialized (prev Al = 0).
+                // Since Ah=0 with prev Al=0 means refinement would need Al=-1,
+                // this must be rejected.
+                let offset = 2;
+                let sosCount = 0;
+                let targetSosOffset = -1;
+                while (offset < jpeg.length - 1 && targetSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        sosCount++;
+                        if (sosCount === 7) {
+                            targetSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(targetSosOffset, -1, '7th SOS (refinement scan) found in progressive fixture');
+                const ns = jpeg[targetSosOffset + 4];
+                const ahAlOffset = targetSosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x00; // Ah=0, Al=0 on already-initialized coefficient
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_refinement_prev_al_zero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive refinement at prev Al = 0 with Ah = 0',
+                    'prog_refinement_prev_al_zero.jpg'
+                );
+            });
+
+            it('should accept progressive JPEG with correct refinement chain Ah=2 Al=1 then Ah=1 Al=0', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const jpeg = loadProgressiveFixture();
+                const base64 = jpeg.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_progressive_refinement_chain.jpg');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_progressive_refinement_chain.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Progressive JPEG with correct refinement chain should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_progressive_refinement_chain.jpg', 'Url should be /uploads/valid_progressive_refinement_chain.jpg');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, jpeg.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, jpeg, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
             // === JPEG success tests ===
 
             it('should accept valid baseline JPEG', async function () {
@@ -2583,7 +2836,12 @@ tests.integration(adapterDir, {
                 assert.isTrue(serverReady, 'Admin server should be ready');
 
                 const jpeg = loadProgressiveLongFixture();
+                // Verify the fixture is a real progressive JPEG with SOF2 and multiple SOS
                 assert.isTrue(jpeg.length > 1000, 'Fixture JPEG should be larger than 1000 bytes');
+                // Measure actual entropy-coded scan length (not just file size)
+                const longestEntropy = measureLongestEntropyScan(jpeg);
+                assert.isTrue(longestEntropy > 1000,
+                    `Longest entropy-coded scan should exceed 1000 bytes, got ${longestEntropy}`);
                 const base64 = jpeg.toString('base64');
 
                 const uploadDir = getAdapterUploadDir();
