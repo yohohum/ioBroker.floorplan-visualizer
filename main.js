@@ -900,9 +900,13 @@ class FloorplanVisualizer extends utils.Adapter {
         let foundSos = false;
         let inEntropyData = false;
         let isProgressive = false;
+        let firstSosSeen = false;
         const sofComponentIds = new Set();
         let numSofComponents = 0;
         let markerCount = 0;
+        // Progressive scan state: key = "${componentId}:${Ss}:${Se}"
+        // value = { initialized: boolean, lastAh: number, lastAl: number }
+        const progressiveScanState = new Map();
 
         while (offset < data.length - 1) {
             // Find next marker: byte stuffing means FF 00 is not a marker
@@ -1085,24 +1089,47 @@ class FloorplanVisualizer extends utils.Adapter {
                 const ahByte = data[offset + 5 + 2 * numScanComponents + 2];
                 const ah = ahByte >> 4;
                 const al = ahByte & 0x0f;
-                if (ss > 63 || se > 63 || ss > se) {
-                    return false;
-                }
-                if (isProgressive) {
+
+                if (!isProgressive) {
+                    // Baseline/sequential JPEG: Ss=0, Se=63, Ah=0, Al=0
+                    if (ss !== 0 || se !== 63 || ah !== 0 || al !== 0) {
+                        return false;
+                    }
+                } else {
+                    // Progressive JPEG scan validation
+                    // The very first SOS in a progressive JPEG is the initial scan: Ah must be 0
+                    if (!firstSosSeen && ah !== 0) {
+                        return false;
+                    }
+                    firstSosSeen = true;
+
                     if (se === 0) {
                         // DC scan: Ss must be 0, Se must be 0
                         if (ss !== 0) {
                             return false;
                         }
                     } else {
-                        // AC scan: Ss must be > 0, Se >= Ss, single component scan
-                        if (ss === 0 || numScanComponents !== 1) {
+                        // AC scan: Ss must be > 0, Se >= Ss, Se <= 63, single component scan
+                        if (ss === 0 || ss > se || se > 63 || numScanComponents !== 1) {
                             return false;
                         }
                     }
-                } else if (ah !== 0 || al !== 0) {
-                    // Successive approximation is only valid for progressive JPEG
-                    return false;
+
+                    // Track progressive coefficient state per (component, Ss, Se) range
+                    // to detect repeated or conflicting scan ranges.
+                    for (let i = 0; i < numScanComponents; i++) {
+                        const compId = data[offset + 5 + 2 * i];
+                        const key = `${compId}:${ss}:${se}`;
+                        const prev = progressiveScanState.get(key);
+                        if (prev) {
+                            // Refinement scan for an already-initialized range:
+                            // Ah must equal the previous scan's Al for this range.
+                            if (ah !== prev.lastAl) {
+                                return false;
+                            }
+                        }
+                        progressiveScanState.set(key, { initialized: true, lastAh: ah, lastAl: al });
+                    }
                 }
 
                 // Skip past SOS segment into entropy-coded data.

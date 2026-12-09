@@ -1750,48 +1750,20 @@ tests.integration(adapterDir, {
             }
 
             /**
-             * Build a minimal valid progressive JPEG with a long entropy-coded scan.
-             * Structure: SOI -> SOF2 (progressive) -> SOS (single-component DC scan)
-             *            -> entropy-coded data (no 0xFF bytes, so no marker confusion)
-             *            -> EOI.
-             * The validator walks entropy-coded data byte-by-byte, so a long scan
-             * exercises the marker-count / offset path without needing real Huffman data.
-             * @param {number} entropyBytes - Number of entropy data bytes (should be > 1000)
+             * Load a real progressive JPEG fixture with a long entropy-coded scan.
+             * The fixture was created with a standard JPEG encoder (Pillow/PIL),
+             * saved as progressive JPEG, and independently decoded by PIL to confirm
+             * validity. It contains SOF2 and multiple SOS markers, with the largest
+             * entropy-coded scan exceeding 1000 bytes.
              * @returns {Buffer} JPEG buffer
              */
-            function buildProgressiveJpegWithLongEntropy(entropyBytes) {
-                const parts = [];
-                // SOI
-                parts.push(Buffer.from([0xff, 0xd8]));
-                // SOF2 (progressive DCT): length=11, precision=8, 1x1, 1 component
-                const sof = Buffer.alloc(2 + 11);
-                sof[0] = 0xff; sof[1] = 0xc2;
-                sof.writeUInt16BE(11, 2);
-                sof[4] = 8; // precision
-                sof.writeUInt16BE(1, 5); // height
-                sof.writeUInt16BE(1, 7); // width
-                sof[9] = 1; // numComponents
-                // component 1: id=1, H/V=0x11, Tq=0
-                sof[10] = 1; sof[11] = 0x11; sof[12] = 0;
-                parts.push(sof);
-                // SOS: length=8, Ns=1, comp1 id=1 Dc/Da=0x00, Ss=0, Se=0, Ah/Al=0x00
-                const sos = Buffer.alloc(2 + 8);
-                sos[0] = 0xff; sos[1] = 0xda;
-                sos.writeUInt16BE(8, 2);
-                sos[4] = 1; // Ns
-                sos[5] = 1; // comp id
-                sos[6] = 0; // Dc/Da
-                sos[7] = 0; // Ss
-                sos[8] = 0; // Se
-                sos[9] = 0; // Ah/Al
-                parts.push(sos);
-                // Entropy-coded data: bytes that are never 0xFF so they are skipped one-by-one
-                const entropy = Buffer.alloc(entropyBytes);
-                entropy.fill(0x01);
-                parts.push(entropy);
-                // EOI
-                parts.push(Buffer.from([0xff, 0xd9]));
-                return Buffer.concat(parts);
+            const PROGRESSIVE_LONG_FIXTURE_PATH = path.join(__dirname, 'fixtures', 'valid-progressive-long.jpg');
+            let progressiveLongFixture = null;
+            function loadProgressiveLongFixture() {
+                if (!progressiveLongFixture) {
+                    progressiveLongFixture = fs.readFileSync(PROGRESSIVE_LONG_FIXTURE_PATH);
+                }
+                return progressiveLongFixture;
             }
 
             async function assertUploadRejectedJpeg(payload, expectedStatus, label, filename) {
@@ -2160,6 +2132,187 @@ tests.integration(adapterDir, {
                 );
             });
 
+            // === JPEG SOS / progressive scan regression tests ===
+
+            it('should reject sequential JPEG with Ss != 0', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                // Baseline fixture SOS: find SOS marker, Ss is 3 bytes after Ns (offset + 5 + 2*Ns)
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const ns = jpeg[sosOffset + 4];
+                const ssOffset = sosOffset + 5 + 2 * ns;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ssOffset] = 1; // Ss = 1 (should be 0 for sequential)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'seq_sos_ss_nonzero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'sequential JPEG with Ss != 0',
+                    'seq_sos_ss_nonzero.jpg'
+                );
+            });
+
+            it('should reject sequential JPEG with Se != 63', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const ns = jpeg[sosOffset + 4];
+                const seOffset = sosOffset + 5 + 2 * ns + 1;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[seOffset] = 62; // Se = 62 (should be 63 for sequential)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'seq_sos_se_not63.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'sequential JPEG with Se != 63',
+                    'seq_sos_se_not63.jpg'
+                );
+            });
+
+            it('should reject sequential JPEG with nonzero Ah', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const ns = jpeg[sosOffset + 4];
+                const ahAlOffset = sosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x10; // Ah = 1 (should be 0 for sequential)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'seq_sos_ah_nonzero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'sequential JPEG with nonzero Ah',
+                    'seq_sos_ah_nonzero.jpg'
+                );
+            });
+
+            it('should reject sequential JPEG with nonzero Al', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadBaselineFixture());
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const ns = jpeg[sosOffset + 4];
+                const ahAlOffset = sosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x01; // Al = 1 (should be 0 for sequential)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'seq_sos_al_nonzero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'sequential JPEG with nonzero Al',
+                    'seq_sos_al_nonzero.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with DC scan Ss != 0', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // First SOS is the DC scan (Ss=0, Se=0). Change Ss to 1.
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const ns = jpeg[sosOffset + 4];
+                const ssOffset = sosOffset + 5 + 2 * ns;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ssOffset] = 1; // Ss = 1 (DC scan must have Ss = 0)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_dc_ss_nonzero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive DC scan with Ss != 0',
+                    'prog_dc_ss_nonzero.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with refinement scan Ah != previous Al', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // Find the second SOS (first AC scan). The progressive fixture has multiple SOS.
+                // We need to find a refinement scan and break its Ah = prev Al relationship.
+                // SOS #1 (DC scan): comp 1:Ss=0:Se=0, Ah=0, Al=1
+                // SOS #7 (refinement of comp 1:Ss=0:Se=0): Ah=1, Al=0 -> Ah should equal prev Al = 1
+                // Change SOS #7's Ah to 2 to break the refinement rule.
+                let offset = 2;
+                let sosCount = 0;
+                let refinementSosOffset = -1;
+                while (offset < jpeg.length - 1 && refinementSosOffset === -1) {
+                    if (jpeg[offset] !== 0xff) { offset++; continue; }
+                    const marker = jpeg[offset + 1];
+                    if (marker === 0x00) { offset += 2; continue; }
+                    if (marker === 0xd8 || marker === 0xd9) { offset += 2; continue; }
+                    if (marker >= 0xd0 && marker <= 0xd7) { offset += 2; continue; }
+                    if (marker === 0x01) { offset += 2; continue; }
+                    if (offset + 4 > jpeg.length) break;
+                    const length = jpeg.readUInt16BE(offset + 2);
+                    if (marker === 0xda) {
+                        sosCount++;
+                        if (sosCount === 7) {
+                            refinementSosOffset = offset;
+                            break;
+                        }
+                    }
+                    offset += 2 + length;
+                }
+                assert.notEqual(refinementSosOffset, -1, '7th SOS (refinement scan) found in progressive fixture');
+                const ns = jpeg[refinementSosOffset + 4];
+                const ahAlOffset = refinementSosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x20; // Ah = 2, but prev Al = 1 -> refinement rule violated
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_refinement_bad_ah.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive refinement scan with Ah != previous Al',
+                    'prog_refinement_bad_ah.jpg'
+                );
+            });
+
+            it('should reject progressive JPEG with initial scan Ah != 0', async function () {
+                this.timeout(30000);
+                const jpeg = Buffer.from(loadProgressiveFixture());
+                // First SOS is the initial scan; Ah must be 0. Change Ah to 1.
+                const sosOffset = jpeg.indexOf(Buffer.from([0xFF, 0xDA]));
+                const ns = jpeg[sosOffset + 4];
+                const ahAlOffset = sosOffset + 5 + 2 * ns + 2;
+                const corrupted = Buffer.from(jpeg);
+                corrupted[ahAlOffset] = 0x10; // Ah = 1 (initial scan must have Ah = 0)
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedJpeg(
+                    { filename: 'prog_initial_ah_nonzero.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                    400,
+                    'progressive initial scan with Ah != 0',
+                    'prog_initial_ah_nonzero.jpg'
+                );
+            });
+
+            it('should accept correct progressive JPEG with multiple sequential scans', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const jpeg = loadProgressiveFixture();
+                const base64 = jpeg.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_progressive_multi_scan.jpg');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_progressive_multi_scan.jpg', base64Data: `data:image/jpeg;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Correct progressive JPEG with multiple scans should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_progressive_multi_scan.jpg', 'Url should be /uploads/valid_progressive_multi_scan.jpg');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, jpeg.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, jpeg, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
             // === JPEG success tests ===
 
             it('should accept valid baseline JPEG', async function () {
@@ -2230,9 +2383,8 @@ tests.integration(adapterDir, {
                 const serverReady = await waitForServer(8083, 30000);
                 assert.isTrue(serverReady, 'Admin server should be ready');
 
-                const entropyBytes = 1200;
-                const jpeg = buildProgressiveJpegWithLongEntropy(entropyBytes);
-                assert.isTrue(jpeg.length > 1000, 'Generated JPEG should be larger than 1000 bytes');
+                const jpeg = loadProgressiveLongFixture();
+                assert.isTrue(jpeg.length > 1000, 'Fixture JPEG should be larger than 1000 bytes');
                 const base64 = jpeg.toString('base64');
 
                 const uploadDir = getAdapterUploadDir();
