@@ -884,9 +884,11 @@ class FloorplanVisualizer extends utils.Adapter {
      * and entropy-coded data after SOS.
      * @param {Buffer} data - JPEG file data
      * @returns {boolean}
+    */
     validateJpegStructure(data) {
-        console.error('validateJpegStructure CALLED with data length:', data.length);
         const MAX_DIMENSION = 16384;
+        const MAX_PIXELS = 40000000;
+        const MAX_MARKERS = 1000;
 
         // 1. Check SOI marker (FF D8)
         if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) {
@@ -897,7 +899,9 @@ class FloorplanVisualizer extends utils.Adapter {
         let foundSof = false;
         let foundSos = false;
         let inEntropyData = false;
+        let isProgressive = false;
         const sofComponentIds = new Set();
+        let numSofComponents = 0;
         let markerCount = 0;
 
         while (offset < data.length - 1) {
@@ -914,13 +918,8 @@ class FloorplanVisualizer extends utils.Adapter {
 
             const marker = data[offset + 1];
 
-            // It's a real marker - count it
-            markerCount++;
-            if (markerCount > MAX_MARKERS) {
-                return false;
-            }
-
-            // Skip byte-stuffed FF 00 (only valid inside entropy-coded data)
+            // Skip byte-stuffed FF 00 (only valid inside entropy-coded data).
+            // FF 00 is not a real marker - do not count it.
             if (marker === 0x00) {
                 if (!inEntropyData) {
                     return false;
@@ -929,14 +928,16 @@ class FloorplanVisualizer extends utils.Adapter {
                 continue;
             }
 
-            // Standalone markers (no length field)
-            if (marker === 0xd8) { // SOI
-                // SOI should only appear at the very start of the file
-                if (offset !== 2) {
-                    return false;
-                }
-                offset += 2;
-                continue;
+            // It's a real marker - count it
+            markerCount++;
+            if (markerCount > MAX_MARKERS) {
+                return false;
+            }
+
+            // SOI must only appear at the very start of the file.
+            // The initial SOI was already consumed; any SOI inside the loop is invalid.
+            if (marker === 0xd8) {
+                return false;
             }
             if (marker === 0xd9) { // EOI
                 // EOI should be the last marker
@@ -974,13 +975,11 @@ class FloorplanVisualizer extends utils.Adapter {
             if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
                 (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
                 // SOF must come before SOS and cannot repeat
-                if (foundSof) {
-                    return false;
-                }
-                if (foundSos) {
+                if (foundSof || foundSos) {
                     return false;
                 }
                 foundSof = true;
+                isProgressive = (marker === 0xc2 || marker === 0xc6 || marker === 0xca || marker === 0xce);
                 // SOF has at least 8 bytes of data (length >= 8)
                 if (length < 8) {
                     return false;
@@ -991,7 +990,7 @@ class FloorplanVisualizer extends utils.Adapter {
                 }
                 const height = data.readUInt16BE(offset + 5);
                 const width = data.readUInt16BE(offset + 7);
-                const numComponents = data[offset + 9];
+                numSofComponents = data[offset + 9];
 
                 if (width === 0 || height === 0) {
                     return false;
@@ -1003,17 +1002,17 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (width > 0 && height > 0 && Math.floor(width * height) > MAX_PIXELS) {
                     return false;
                 }
-                if (numComponents < 1 || numComponents > 255) {
+                if (numSofComponents < 1 || numSofComponents > 255) {
                     return false;
                 }
                 // SOF data length must be exactly 2 (length field) + 6 (header) + 3 * numComponents
-                const expectedLength = 8 + 3 * numComponents;
+                const expectedLength = 8 + 3 * numSofComponents;
                 if (length !== expectedLength) {
                     return false;
                 }
                 // Validate component IDs (must be unique, 1-255)
                 const seenIds = new Set();
-                for (let i = 0; i < numComponents; i++) {
+                for (let i = 0; i < numSofComponents; i++) {
                     const compId = data[offset + 10 + 3 * i];
                     if (compId === 0 || compId > 255 || seenIds.has(compId)) {
                         return false;
@@ -1033,6 +1032,9 @@ class FloorplanVisualizer extends utils.Adapter {
                         return false;
                     }
                 }
+                offset += 2 + length;
+                inEntropyData = false;
+                continue;
             }
 
             if (marker === 0xda) { // SOS
@@ -1042,17 +1044,20 @@ class FloorplanVisualizer extends utils.Adapter {
                 }
                 foundSos = true;
                 // SOS data: Ls (2) + Ns (1) + per component: Cc (1) + Dc/Da (1) + Ss (1) + Se (1) + Ah/Al (1)
-                const sosDataLength = length;
-                if (sosDataLength < 6) {
+                if (length < 6) {
                     return false;
                 }
                 const numScanComponents = data[offset + 4];
                 if (numScanComponents < 1 || numScanComponents > 255) {
                     return false;
                 }
+                // Ns must not exceed the number of components in SOF
+                if (numScanComponents > numSofComponents) {
+                    return false;
+                }
                 // Expected length: 6 bytes header + 2 bytes per component
                 const expectedSosLength = 6 + 2 * numScanComponents;
-                if (sosDataLength !== expectedSosLength) {
+                if (length !== expectedSosLength) {
                     return false;
                 }
                 // Validate component selectors (Cc) and table selectors (Dc/Da)
@@ -1066,9 +1071,13 @@ class FloorplanVisualizer extends utils.Adapter {
                     if (!sofComponentIds.has(compId)) {
                         return false;
                     }
-                    if (dcAcTable > 0x33) { // Dc/Da each must be 0-3
+                    // DC and AC selectors must each be in range 0-3
+                    const dcSel = dcAcTable >> 4;
+                    const acSel = dcAcTable & 0x0f;
+                    if (dcSel > 3 || acSel > 3) {
                         return false;
                     }
+                    scanComponentIds.add(compId);
                 }
                 // Check Ss, Se, Ah, Al parameters
                 const ss = data[offset + 5 + 2 * numScanComponents];
@@ -1076,47 +1085,35 @@ class FloorplanVisualizer extends utils.Adapter {
                 const ahByte = data[offset + 5 + 2 * numScanComponents + 2];
                 const ah = ahByte >> 4;
                 const al = ahByte & 0x0f;
-                if (ss > se) {
+                if (ss > 63 || se > 63 || ss > se) {
                     return false;
                 }
-                if (ah > 0x0f || al > 0x0f) {
+                if (isProgressive) {
+                    if (se === 0) {
+                        // DC scan: Ss must be 0, Se must be 0
+                        if (ss !== 0) {
+                            return false;
+                        }
+                    } else {
+                        // AC scan: Ss must be > 0, Se >= Ss, single component scan
+                        if (ss === 0 || numScanComponents !== 1) {
+                            return false;
+                        }
+                    }
+                } else if (ah !== 0 || al !== 0) {
+                    // Successive approximation is only valid for progressive JPEG
                     return false;
                 }
 
                 // Skip past SOS segment into entropy-coded data.
-                // Continue the main loop to handle subsequent markers
-                // (another SOS for progressive JPEG, EOI, etc.).
-                offset = offset + sosDataLength;
+                // Segment size = 2 marker bytes + length field (includes its own 2 bytes).
+                offset = offset + 2 + length;
                 inEntropyData = true;
                 continue;
             }
 
-            // Skip to next marker for other segment types
-            offset += length;
-            // After processing a non-SOS marker between scans, we're no longer
-            // inside entropy-coded data
-            inEntropyData = false;
-        }
-
-        return false;
-    }
-                inEntropyData = true;
-                continue;
-            }
-
-            // Skip to next marker for other segment types
-            offset += 2 + length;
-            // After processing a non-SOS marker between scans, we're no longer
-            // inside entropy-coded data
-            inEntropyData = false;
-        }
-
-        return false;
-    }
-                continue;
-            }
-
-            // Skip to next marker for other segment types (DHT, DQT, etc.)
+            // Skip to next marker for other segment types (DHT, DQT, APP, etc.)
+            // Segment size = 2 marker bytes + 2 length bytes + (length - 2) data bytes = 2 + length
             offset += 2 + length;
             // After processing a non-SOS marker between scans, we're no longer
             // inside entropy-coded data
