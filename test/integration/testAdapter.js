@@ -1427,6 +1427,21 @@ tests.integration(adapterDir, {
                 );
             });
 
+            it('should reject PNG with ancillary chunk before IHDR', async function () {
+                this.timeout(30000);
+                // Build a valid PNG first, then insert an ancillary chunk (tEXT) before IHDR
+                const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
+                const ancChunk = buildPngChunk('tEXT', Buffer.from('Comment\x00test'));
+                const corrupted = Buffer.concat([png.subarray(0, 8), ancChunk, png.subarray(8)]);
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'ancillary_before_ihdr.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'ancillary chunk before IHDR',
+                    'ancillary_before_ihdr.png'
+                );
+            });
+
             it('should reject PNG without IDAT', async function () {
                 this.timeout(30000);
                 const png = buildValidPng(1, 1, 8, 2, 0, 0, 0);
@@ -1954,19 +1969,247 @@ tests.integration(adapterDir, {
 
             it('should reject PNG decompression bomb', async function () {
                 this.timeout(30000);
-                // Build a PNG that claims to be large but has highly compressible data
-                // 1000x1000 RGB = 3,000,000 pixels * 3 bytes + 1000 filter bytes = ~3MB raw
-                // But compressed could be tiny if all same color
-                const ihdr = buildIhdrData(1000, 1000, 8, 2, 0);
-                // All zeros - highly compressible but decompresses to ~3MB
-                const rawScanline = Buffer.alloc(1 + 3000); // filter + 1000 RGB pixels
-                const png = buildCustomPng(ihdr, [], rawScanline);
+                // Build a PNG that claims to be small but whose IDAT data
+                // decompresses to far more than the expected raw size.
+                // IHDR: 1x1 RGB => expected raw size = 1 * (1 + 3) = 4 bytes.
+                // IDAT: zlib-compressed 10000 zero bytes => decompresses to 10000 bytes > 4.
+                const zlib = require('zlib');
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const bigData = Buffer.alloc(10000, 0x00); // Highly compressible
+                const compressed = zlib.deflateSync(bigData);
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatChunk = buildPngChunk('IDAT', compressed);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const png = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
                 const base64 = png.toString('base64');
                 await assertUploadRejectedWithNoSideEffects(
                     { filename: 'decompression_bomb.png', base64Data: `data:image/png;base64,${base64}` },
                     400,
                     'decompression bomb (exceeds raw size limit)',
                     'decompression_bomb.png'
+                );
+            });
+
+            it('should reject PNG with truncated zlib stream in IDAT', async function () {
+                this.timeout(30000);
+                const zlib = require('zlib');
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]); // filter + RGB(0,0,0)
+                const compressed = zlib.deflateSync(rawScanline);
+                // Truncate the last 2 bytes of the zlib stream
+                const truncated = compressed.subarray(0, compressed.length - 2);
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatChunk = buildPngChunk('IDAT', truncated);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const png = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'truncated_zlib.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'truncated zlib stream',
+                    'truncated_zlib.png'
+                );
+            });
+
+            it('should reject PNG with trailing bytes after zlib stream in IDAT', async function () {
+                this.timeout(30000);
+                const zlib = require('zlib');
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]); // filter + RGB(0,0,0)
+                const compressed = zlib.deflateSync(rawScanline);
+                // Append extra bytes after the valid zlib stream
+                const withTrailing = Buffer.concat([compressed, Buffer.from([0x00, 0x00, 0x00])]);
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatChunk = buildPngChunk('IDAT', withTrailing);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const png = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'trailing_zlib.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'trailing bytes after zlib stream',
+                    'trailing_zlib.png'
+                );
+            });
+
+            it('should reject PNG with wrong zlib checksum in IDAT', async function () {
+                this.timeout(30000);
+                const zlib = require('zlib');
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]); // filter + RGB(0,0,0)
+                const compressed = zlib.deflateSync(rawScanline);
+                // Corrupt the Adler-32 checksum (last 4 bytes of zlib stream)
+                const corrupted = Buffer.from(compressed);
+                corrupted[compressed.length - 1] ^= 0xFF;
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatChunk = buildPngChunk('IDAT', corrupted);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const png = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'bad_zlib_checksum.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'wrong zlib checksum',
+                    'bad_zlib_checksum.png'
+                );
+            });
+
+            it('should accept PNG with correct zlib stream decompressing to expected size', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const zlib = require('zlib');
+                const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                const rawScanline = Buffer.from([0, 0, 0, 0]); // filter + RGB(0,0,0)
+                const compressed = zlib.deflateSync(rawScanline);
+                const signature = Buffer.from(PNG_SIGNATURE);
+                const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                const idatChunk = buildPngChunk('IDAT', compressed);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                const png = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_zlib_stream.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_zlib_stream.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'PNG with correct zlib stream should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_zlib_stream.png', 'Url should be /uploads/valid_zlib_stream.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            // === Adam7 interlaced PNG tests ===
+
+            it('should accept valid Adam7 PNG', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const png = loadAdam7Fixture();
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_adam7.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_adam7.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid Adam7 PNG should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_adam7.png', 'Url should be /uploads/valid_adam7.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should accept valid Adam7 PNG with empty passes (small image)', async function () {
+                this.timeout(30000);
+                const axios = require('axios');
+                const serverReady = await waitForServer(8083, 30000);
+                assert.isTrue(serverReady, 'Admin server should be ready');
+
+                const png = loadAdam7SmallFixture();
+                const base64 = png.toString('base64');
+
+                const uploadDir = getAdapterUploadDir();
+                const filePath = path.join(uploadDir, 'valid_adam7_small.png');
+
+                try {
+                    const response = await axios.post('http://127.0.0.1:8083/api/upload',
+                        { filename: 'valid_adam7_small.png', base64Data: `data:image/png;base64,${base64}` },
+                        { timeout: 30000, headers: { ...authHeaders(TEST_ADMIN_TOKEN), 'Content-Type': 'application/json' } }
+                    );
+                    assert.equal(response.status, 200, 'Valid Adam7 PNG with empty passes should succeed');
+                    assert.property(response.data, 'url', 'Upload should return url');
+                    assert.equal(response.data.url, '/uploads/valid_adam7_small.png', 'Url should be /uploads/valid_adam7_small.png');
+
+                    assert.isTrue(fs.existsSync(filePath), 'Uploaded file should exist');
+                    const stat = fs.statSync(filePath);
+                    assert.equal(stat.size, png.length, 'Saved file size should match');
+                    const saved = fs.readFileSync(filePath);
+                    assert.deepEqual(saved, png, 'Saved file content should match');
+                } finally {
+                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should reject corrupted Adam7 PNG with missing data', async function () {
+                this.timeout(30000);
+                const png = loadAdam7CorruptedFixture();
+                const base64 = png.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'corrupted_adam7.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'corrupted Adam7 PNG with missing data',
+                    'corrupted_adam7.png'
+                );
+            });
+
+            it('should reject Adam7 PNG with invalid filter byte in pass', async function () {
+                this.timeout(30000);
+                const png = Buffer.from(loadAdam7Fixture());
+                // The IDAT chunk data starts right after the IHDR chunk
+                // signature(8) + IHDR_length(4) + IHDR_type(4) + IHDR_data(13) + IHDR_crc(4) = 33
+                // IDAT data starts at offset 33 + 4 (length) + 4 (type) = 41
+                // But we need to find where IDAT data starts within the IDAT chunk
+                let offset = 33;
+                const idatType = png.subarray(offset + 4, offset + 8).toString('ascii');
+                if (idatType !== 'IDAT') {
+                    // Find IDAT chunk
+                    offset = 8;
+                    while (offset < png.length - 8) {
+                        const len = png.readUInt32BE(offset);
+                        const type = png.subarray(offset + 4, offset + 8).toString('ascii');
+                        if (type === 'IDAT') {
+                            offset += 8; // skip length + type
+                            break;
+                        }
+                        offset += 12 + len;
+                    }
+                } else {
+                    offset += 8; // skip length + type
+                }
+                // offset now points to IDAT data
+                // Find a filter byte (first byte of a scanline in pass 1)
+                // For 8x8 RGB Adam7, pass 1 has 1x1 pixel = 1 filter byte + 3 data bytes
+                // The first byte of IDAT data is the first filter byte
+                // Corrupt it to value 5 (invalid filter)
+                const corrupted = Buffer.from(png);
+                corrupted[offset] = 0x05; // Invalid filter type
+                const base64 = corrupted.toString('base64');
+                await assertUploadRejectedWithNoSideEffects(
+                    { filename: 'adam7_bad_filter.png', base64Data: `data:image/png;base64,${base64}` },
+                    400,
+                    'Adam7 PNG with invalid filter byte in pass',
+                    'adam7_bad_filter.png'
                 );
             });
 
@@ -2244,6 +2487,31 @@ tests.integration(adapterDir, {
                     progressiveLongFixture = fs.readFileSync(PROGRESSIVE_LONG_FIXTURE_PATH);
                 }
                 return progressiveLongFixture;
+            }
+
+            const ADAM7_FIXTURE_PATH = path.join(__dirname, 'fixtures', 'valid_adam7.png');
+            const ADAM7_SMALL_FIXTURE_PATH = path.join(__dirname, 'fixtures', 'valid_adam7_small.png');
+            const ADAM7_CORRUPTED_FIXTURE_PATH = path.join(__dirname, 'fixtures', 'corrupted_adam7.png');
+            let adam7Fixture = null;
+            let adam7SmallFixture = null;
+            let adam7CorruptedFixture = null;
+            function loadAdam7Fixture() {
+                if (!adam7Fixture) {
+                    adam7Fixture = fs.readFileSync(ADAM7_FIXTURE_PATH);
+                }
+                return adam7Fixture;
+            }
+            function loadAdam7SmallFixture() {
+                if (!adam7SmallFixture) {
+                    adam7SmallFixture = fs.readFileSync(ADAM7_SMALL_FIXTURE_PATH);
+                }
+                return adam7SmallFixture;
+            }
+            function loadAdam7CorruptedFixture() {
+                if (!adam7CorruptedFixture) {
+                    adam7CorruptedFixture = fs.readFileSync(ADAM7_CORRUPTED_FIXTURE_PATH);
+                }
+                return adam7CorruptedFixture;
             }
 
             /**

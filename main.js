@@ -751,6 +751,7 @@ class FloorplanVisualizer extends utils.Adapter {
         let idatSequenceEnded = false; // Once non-IDAT seen after IDAT starts, no more IDAT
         const idatChunks = []; // Collect IDAT data for zlib validation
         let ihdrData = null;
+        let firstChunk = true; // The first chunk after signature must be IHDR
 
         while (offset < data.length) {
             // 2. Read chunk length (4 bytes) with bounds check
@@ -784,6 +785,12 @@ class FloorplanVisualizer extends utils.Adapter {
                 chunkType !== 'IDAT' && chunkType !== 'IEND') {
                 return false;
             }
+
+            // First chunk after signature must be IHDR
+            if (firstChunk && chunkType !== 'IHDR') {
+                return false;
+            }
+            firstChunk = false;
 
             // 4. Read chunk data with bounds check
             if (offset + chunkLength > data.length) {
@@ -950,16 +957,35 @@ class FloorplanVisualizer extends utils.Adapter {
         }
 
         // Decompression bomb protection: limit decompressed output size
-        const MAX_DECOMPRESSED = expectedRawSize * 2 + 1024;
+        // The limit is exactly the expected raw size; any byte beyond it means
+        // the stream decompresses to more than the image can contain.
+        const MAX_DECOMPRESSED = expectedRawSize;
 
         let decompressed;
         try {
-            decompressed = zlib.inflateSync(idatData, { maxOutput: MAX_DECOMPRESSED });
+            decompressed = zlib.inflateSync(idatData, { maxOutputLength: MAX_DECOMPRESSED });
         } catch (e) {
-            return false; // Corrupted or truncated zlib/DEFLATE stream
+            return false; // Corrupted, truncated, or oversized zlib/DEFLATE stream
         }
 
-        if (decompressed.length > MAX_DECOMPRESSED) {
+        // Check for trailing bytes after the zlib stream.
+        // inflateSync silently ignores trailing bytes, so we verify that no
+        // shorter prefix of the IDAT data produces the same decompressed output.
+        // If it does, the trimmed bytes were trailing data after the zlib stream.
+        let trailingBytes = false;
+        const idatLen = idatData.length;
+        for (let trim = 1; trim <= Math.min(idatLen - 1, 8); trim++) {
+            try {
+                const testResult = zlib.inflateSync(idatData.subarray(0, idatLen - trim), { maxOutputLength: MAX_DECOMPRESSED });
+                if (testResult.length === expectedRawSize) {
+                    trailingBytes = true;
+                    break;
+                }
+            } catch (_) {
+                break; // Shorter prefix doesn't decompress, stop checking
+            }
+        }
+        if (trailingBytes) {
             return false;
         }
 
