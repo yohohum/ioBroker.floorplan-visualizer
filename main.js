@@ -962,52 +962,46 @@ class FloorplanVisualizer extends utils.Adapter {
         // Note: maxOutputLength must be at least expectedRawSize + 1 because
         // Node.js zlib needs one extra byte for internal buffer allocation.
         const MAX_DECOMPRESSED = expectedRawSize;
+        const MAX_DECOMPRESSED_PLUS = MAX_DECOMPRESSED + 1;
 
+        // Single-pass zlib decompression with trailing byte detection.
+        // zlib.inflateSync() decompresses IDAT data in one pass.
+        // To detect trailing bytes after the zlib stream, we check whether
+        // a shorter prefix of idatData produces the same decompressed output.
+        // If it does, the trimmed bytes were trailing data, not part of the
+        // stream. This requires at most one additional inflateSync() call.
         let decompressed;
         try {
-            decompressed = zlib.inflateSync(idatData, { maxOutputLength: MAX_DECOMPRESSED + 1 });
+            decompressed = zlib.inflateSync(idatData, { maxOutputLength: MAX_DECOMPRESSED_PLUS });
         } catch (e) {
             return false; // Corrupted, truncated, or oversized zlib/DEFLATE stream
         }
 
-        // Reject if decompressed data exceeds the expected raw size
-        if (decompressed.length > MAX_DECOMPRESSED) {
-            return false;
-        }
-
-        // Check for trailing bytes after the zlib stream.
-        // inflateSync silently ignores trailing bytes, so we binary-search for
-        // the shortest prefix of the IDAT data that produces the full decompressed
-        // output. If that prefix is shorter than the full IDAT, trailing bytes
-        // exist after the zlib stream and the file is rejected.
-        let streamEnd = idatData.length;
-        let lo = 1;
-        let hi = idatData.length;
-        while (lo <= hi) {
-            const mid = Math.floor((lo + hi) / 2);
+        // Detect trailing bytes after the zlib stream.
+        // If removing the last byte still produces identical decompressed output,
+        // that byte was trailing data, not part of the zlib stream.
+        let trailingBytes = false;
+        if (idatData.length > 0) {
             try {
-                const result = zlib.inflateSync(idatData.subarray(0, mid), {
-                    maxOutputLength: MAX_DECOMPRESSED + 1
+                const prefixResult = zlib.inflateSync(idatData.subarray(0, idatData.length - 1), {
+                    maxOutputLength: MAX_DECOMPRESSED_PLUS
                 });
-                if (result.length === decompressed.length && Buffer.compare(result, decompressed) === 0) {
-                    streamEnd = mid;
-                    hi = mid - 1;
-                } else {
-                    lo = mid + 1;
+                if (prefixResult.length === decompressed.length && Buffer.compare(prefixResult, decompressed) === 0) {
+                    trailingBytes = true;
                 }
             } catch (_) {
-                lo = mid + 1;
+                // Shorter prefix doesn't decompress to same output - no trailing bytes
             }
         }
-        if (streamEnd < idatData.length) {
+        if (trailingBytes) {
             return false; // Trailing bytes after the zlib stream
         }
 
         // Validate decompressed size matches expected
+        if (decompressed.length !== expectedRawSize) {
+            return false;
+        }
         if (interlaceMethod === 0) {
-            if (decompressed.length !== expectedRawSize) {
-                return false;
-            }
             // Validate filter bytes (None=0, Sub=1, Up=2, Average=3, Paeth=4)
             if (!FloorplanVisualizer.validatePngFilterBytes(
                 decompressed, width, height, bitDepth, colorType
