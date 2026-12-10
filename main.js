@@ -959,34 +959,48 @@ class FloorplanVisualizer extends utils.Adapter {
         // Decompression bomb protection: limit decompressed output size
         // The limit is exactly the expected raw size; any byte beyond it means
         // the stream decompresses to more than the image can contain.
+        // Note: maxOutputLength must be at least expectedRawSize + 1 because
+        // Node.js zlib needs one extra byte for internal buffer allocation.
         const MAX_DECOMPRESSED = expectedRawSize;
 
         let decompressed;
         try {
-            decompressed = zlib.inflateSync(idatData, { maxOutputLength: MAX_DECOMPRESSED });
+            decompressed = zlib.inflateSync(idatData, { maxOutputLength: MAX_DECOMPRESSED + 1 });
         } catch (e) {
             return false; // Corrupted, truncated, or oversized zlib/DEFLATE stream
         }
 
+        // Reject if decompressed data exceeds the expected raw size
+        if (decompressed.length > MAX_DECOMPRESSED) {
+            return false;
+        }
+
         // Check for trailing bytes after the zlib stream.
-        // inflateSync silently ignores trailing bytes, so we verify that no
-        // shorter prefix of the IDAT data produces the same decompressed output.
-        // If it does, the trimmed bytes were trailing data after the zlib stream.
-        let trailingBytes = false;
-        const idatLen = idatData.length;
-        for (let trim = 1; trim <= Math.min(idatLen - 1, 8); trim++) {
+        // inflateSync silently ignores trailing bytes, so we binary-search for
+        // the shortest prefix of the IDAT data that produces the full decompressed
+        // output. If that prefix is shorter than the full IDAT, trailing bytes
+        // exist after the zlib stream and the file is rejected.
+        let streamEnd = idatData.length;
+        let lo = 1;
+        let hi = idatData.length;
+        while (lo <= hi) {
+            const mid = Math.floor((lo + hi) / 2);
             try {
-                const testResult = zlib.inflateSync(idatData.subarray(0, idatLen - trim), { maxOutputLength: MAX_DECOMPRESSED });
-                if (testResult.length === expectedRawSize) {
-                    trailingBytes = true;
-                    break;
+                const result = zlib.inflateSync(idatData.subarray(0, mid), {
+                    maxOutputLength: MAX_DECOMPRESSED + 1
+                });
+                if (result.length === decompressed.length && Buffer.compare(result, decompressed) === 0) {
+                    streamEnd = mid;
+                    hi = mid - 1;
+                } else {
+                    lo = mid + 1;
                 }
             } catch (_) {
-                break; // Shorter prefix doesn't decompress, stop checking
+                lo = mid + 1;
             }
         }
-        if (trailingBytes) {
-            return false;
+        if (streamEnd < idatData.length) {
+            return false; // Trailing bytes after the zlib stream
         }
 
         // Validate decompressed size matches expected
@@ -1075,14 +1089,14 @@ class FloorplanVisualizer extends utils.Adapter {
             const bytesPerScanline = Math.ceil((width * bitsPerPixel) / 8);
             return height * (1 + bytesPerScanline); // 1 filter byte per scanline
         } else if (interlaceMethod === 1) {
-            // Adam7 interlace: 7 passes
+            // Adam7 interlace: 7 passes (pass order per libpng/pypng)
             const passes = [
                 { xStart: 0, yStart: 0, xStep: 8, yStep: 8 },
                 { xStart: 4, yStart: 0, xStep: 8, yStep: 8 },
                 { xStart: 0, yStart: 4, xStep: 4, yStep: 8 },
                 { xStart: 2, yStart: 0, xStep: 4, yStep: 4 },
                 { xStart: 0, yStart: 2, xStep: 2, yStep: 4 },
-                { xStart: 4, yStart: 1, xStep: 2, yStep: 2 },
+                { xStart: 1, yStart: 0, xStep: 2, yStep: 2 },
                 { xStart: 0, yStart: 1, xStep: 1, yStep: 2 },
             ];
             let totalSize = 0;
@@ -1144,7 +1158,7 @@ class FloorplanVisualizer extends utils.Adapter {
             { xStart: 0, yStart: 4, xStep: 4, yStep: 8 },
             { xStart: 2, yStart: 0, xStep: 4, yStep: 4 },
             { xStart: 0, yStart: 2, xStep: 2, yStep: 4 },
-            { xStart: 4, yStart: 1, xStep: 2, yStep: 2 },
+            { xStart: 1, yStart: 0, xStep: 2, yStep: 2 },
             { xStart: 0, yStart: 1, xStep: 1, yStep: 2 },
         ];
 

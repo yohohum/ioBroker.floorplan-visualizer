@@ -2035,6 +2035,33 @@ tests.integration(adapterDir, {
                 );
             });
 
+            // Trailing bytes of various lengths after zlib stream
+            const trailingLengths = [1, 8, 9, 64];
+            for (const trailingBytes of trailingLengths) {
+                const tb = trailingBytes;
+                it(`should reject PNG with trailing ${tb} bytes after zlib stream in IDAT`, async function () {
+                    this.timeout(30000);
+                    const zlib = require('zlib');
+                    const ihdr = buildIhdrData(1, 1, 8, 2, 0);
+                    const rawScanline = Buffer.from([0, 0, 0, 0]);
+                    const compressed = zlib.deflateSync(rawScanline);
+                    const trailing = Buffer.alloc(tb, 0x00);
+                    const withTrailing = Buffer.concat([compressed, trailing]);
+                    const signature = Buffer.from(PNG_SIGNATURE);
+                    const ihdrChunk = buildPngChunk('IHDR', ihdr);
+                    const idatChunk = buildPngChunk('IDAT', withTrailing);
+                    const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+                    const png = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+                    const base64 = png.toString('base64');
+                    await assertUploadRejectedWithNoSideEffects(
+                        { filename: `trailing_zlib_${tb}.png`, base64Data: `data:image/png;base64,${base64}` },
+                        400,
+                        `trailing ${tb} bytes after zlib stream`,
+                        `trailing_zlib_${tb}.png`
+                    );
+                });
+            }
+
             it('should reject PNG with wrong zlib checksum in IDAT', async function () {
                 this.timeout(30000);
                 const zlib = require('zlib');
@@ -2175,35 +2202,66 @@ tests.integration(adapterDir, {
 
             it('should reject Adam7 PNG with invalid filter byte in pass', async function () {
                 this.timeout(30000);
+                const zlib = require('zlib');
                 const png = Buffer.from(loadAdam7Fixture());
-                // The IDAT chunk data starts right after the IHDR chunk
-                // signature(8) + IHDR_length(4) + IHDR_type(4) + IHDR_data(13) + IHDR_crc(4) = 33
-                // IDAT data starts at offset 33 + 4 (length) + 4 (type) = 41
-                // But we need to find where IDAT data starts within the IDAT chunk
-                let offset = 33;
-                const idatType = png.subarray(offset + 4, offset + 8).toString('ascii');
-                if (idatType !== 'IDAT') {
-                    // Find IDAT chunk
-                    offset = 8;
-                    while (offset < png.length - 8) {
-                        const len = png.readUInt32BE(offset);
-                        const type = png.subarray(offset + 4, offset + 8).toString('ascii');
-                        if (type === 'IDAT') {
-                            offset += 8; // skip length + type
-                            break;
-                        }
-                        offset += 12 + len;
+
+                // Parse PNG chunks to find IDAT data
+                let offset = 8;
+                const idatDataChunks = [];
+                let ihdrData = null;
+                const nonIdatChunks = [];
+
+                while (offset < png.length - 4) {
+                    const chunkLen = png.readUInt32BE(offset);
+                    const chunkType = png.subarray(offset + 4, offset + 8).toString('ascii');
+                    const chunkData = png.subarray(offset + 8, offset + 8 + chunkLen);
+                    const chunkCrc = png.subarray(offset + 8 + chunkLen, offset + 12 + chunkLen);
+
+                    if (chunkType === 'IHDR') {
+                        ihdrData = Buffer.from(chunkData);
+                    } else if (chunkType === 'IDAT') {
+                        idatDataChunks.push(Buffer.from(chunkData));
+                    } else {
+                        nonIdatChunks.push({
+                            type: chunkType,
+                            data: Buffer.from(chunkData),
+                            crc: Buffer.from(chunkCrc)
+                        });
                     }
-                } else {
-                    offset += 8; // skip length + type
+                    offset += 12 + chunkLen;
                 }
-                // offset now points to IDAT data
-                // Find a filter byte (first byte of a scanline in pass 1)
-                // For 8x8 RGB Adam7, pass 1 has 1x1 pixel = 1 filter byte + 3 data bytes
-                // The first byte of IDAT data is the first filter byte
-                // Corrupt it to value 5 (invalid filter)
-                const corrupted = Buffer.from(png);
-                corrupted[offset] = 0x05; // Invalid filter type
+
+                const idatData = Buffer.concat(idatDataChunks);
+
+                // Decompress IDAT data
+                let decompressed;
+                try {
+                    decompressed = zlib.inflateSync(idatData);
+                } catch (e) {
+                    assert.fail('Failed to decompress Adam7 fixture IDAT: ' + e.message);
+                }
+
+                // Change the first filter byte (offset 0 = pass 1, scanline 1 filter byte)
+                // to value 5 (invalid filter type)
+                const modified = Buffer.from(decompressed);
+                modified[0] = 0x05;
+
+                // Recompress
+                const recompressed = zlib.deflateSync(modified);
+
+                // Rebuild PNG with correct CRCs
+                const signature = png.subarray(0, 8);
+                const ihdrChunk = buildPngChunk('IHDR', ihdrData);
+                const idatChunk = buildPngChunk('IDAT', recompressed);
+                const iendChunk = buildPngChunk('IEND', Buffer.alloc(0));
+
+                const corrupted = Buffer.concat([
+                    signature,
+                    ihdrChunk,
+                    idatChunk,
+                    iendChunk
+                ]);
+
                 const base64 = corrupted.toString('base64');
                 await assertUploadRejectedWithNoSideEffects(
                     { filename: 'adam7_bad_filter.png', base64Data: `data:image/png;base64,${base64}` },
