@@ -1072,6 +1072,40 @@ describe('SVG Sanitizer Tests', function () {
             assert.isTrue(result.valid);
             // onmouseover attribute should be removed
         });
+
+        it('should remove style attribute via allowlist', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect element should exist in sanitized result');
+            assert.isFalse(rect.hasAttribute('style'), 'style attribute should be removed');
+        });
+
+        it('should remove style attribute with external url', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect style="url(https://example.com/evil.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect element should exist in sanitized result');
+            assert.isFalse(rect.hasAttribute('style'), 'style attribute should be removed');
+        });
+
+        it('should preserve other allowed attributes when style is removed', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect style="fill:red" x="10" y="20" width="30" height="40"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect element should exist in sanitized result');
+            assert.isFalse(rect.hasAttribute('style'), 'style attribute should be removed');
+            assert.equal(rect.getAttribute('x'), '10', 'x attribute should be preserved');
+            assert.equal(rect.getAttribute('y'), '20', 'y attribute should be preserved');
+            assert.equal(rect.getAttribute('width'), '30', 'width attribute should be preserved');
+            assert.equal(rect.getAttribute('height'), '40', 'height attribute should be preserved');
+        });
     });
 
     describe('CamelCase SVG attribute preservation', function () {
