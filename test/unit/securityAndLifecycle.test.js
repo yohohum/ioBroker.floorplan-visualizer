@@ -1109,14 +1109,14 @@ describe('SVG Sanitizer Tests', function () {
         });
 
         it('should preserve gradientUnits and gradientTransform on linearGradient', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" gradientTransform="scale(2)"/></linearGradient></defs><rect/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" gradientTransform="scale(2)"></linearGradient></defs><rect/></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrKept(result, 'linearGradient', 'gradientUnits', 'userSpaceOnUse');
             assertAttrKept(result, 'linearGradient', 'gradientTransform', 'scale(2)');
         });
 
         it('should preserve spreadMethod on radialGradient', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="g" spreadMethod="reflect"/></radialGradient></defs><rect/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="g" spreadMethod="reflect"></radialGradient></defs><rect/></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrKept(result, 'radialGradient', 'spreadMethod', 'reflect');
         });
