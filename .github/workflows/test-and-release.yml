@@ -81,10 +81,10 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.x'
+          python-version: '3.15.2'
 
       - name: Install Pillow
-        run: pip install --quiet pillow
+        run: pip install --quiet "pillow==13.0.0"
 
       - name: Independently decode Adam7 fixtures
         run: |
@@ -96,6 +96,7 @@ jobs:
           # Record the decoder version for reproducibility (exact pixels are
           # verified below against pre-determined expected values).
           print('Independent decoder: Pillow (PIL)', PIL.__version__)
+          assert PIL.__version__ == '13.0.0', f'Expected Pillow 13.0.0, got {PIL.__version__}'
 
           # Pre-determined expected values (computed independently, NOT derived
           # from the fixture files at verification time).
@@ -136,7 +137,9 @@ jobs:
               raw = im.tobytes()
               raw_sha = hashlib.sha256(raw).hexdigest()
               assert raw_sha == exp['raw_sha256'], f'{path}: raw sha256 {raw_sha} != {exp["raw_sha256"]}'
-              px = list(im.getdata())
+              # Pillow 13: get_flattened_data() returns band values; regroup into pixel tuples.
+              flat = list(im.get_flattened_data())
+              px = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
               assert px == exp['pixels'], f'{path}: pixels {px} != {exp["pixels"]}'
               print(f'OK {path}: format=PNG mode={im.mode} size={im.size} raw_sha256={raw_sha} pixels={len(px)}')
               ok = ok and True
