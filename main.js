@@ -956,44 +956,36 @@ class FloorplanVisualizer extends utils.Adapter {
             return false;
         }
 
-        // Decompression bomb protection: limit decompressed output size
+        // Decompression bomb protection: limit decompressed output size.
         // The limit is exactly the expected raw size; any byte beyond it means
         // the stream decompresses to more than the image can contain.
-        // Note: maxOutputLength must be at least expectedRawSize + 1 because
+        // maxOutputLength must be at least expectedRawSize + 1 because
         // Node.js zlib needs one extra byte for internal buffer allocation.
         const MAX_DECOMPRESSED = expectedRawSize;
         const MAX_DECOMPRESSED_PLUS = MAX_DECOMPRESSED + 1;
 
         // Single-pass zlib decompression with trailing byte detection.
-        // zlib.inflateSync() decompresses IDAT data in one pass.
-        // To detect trailing bytes after the zlib stream, we check whether
-        // a shorter prefix of idatData produces the same decompressed output.
-        // If it does, the trimmed bytes were trailing data, not part of the
-        // stream. This requires at most one additional inflateSync() call.
+        // zlib.inflateSync() processes the IDAT data in exactly one pass.
+        // With the documented { info: true } option it returns { buffer, engine },
+        // where engine.bytesWritten (documented on zlib.ZlibBase, added in v10.0.0)
+        // is the number of input bytes consumed by the zlib stream.
+        // If that differs from idatData.length, trailing bytes follow the stream
+        // and the file is rejected - no re-decompression, no byte-trimming heuristic.
         let decompressed;
+        let bytesRead;
         try {
-            decompressed = zlib.inflateSync(idatData, { maxOutputLength: MAX_DECOMPRESSED_PLUS });
+            const result = zlib.inflateSync(idatData, {
+                info: true,
+                maxOutputLength: MAX_DECOMPRESSED_PLUS,
+            });
+            decompressed = result.buffer;
+            bytesRead = result.engine.bytesWritten;
         } catch (e) {
             return false; // Corrupted, truncated, or oversized zlib/DEFLATE stream
         }
 
-        // Detect trailing bytes after the zlib stream.
-        // If removing the last byte still produces identical decompressed output,
-        // that byte was trailing data, not part of the zlib stream.
-        let trailingBytes = false;
-        if (idatData.length > 0) {
-            try {
-                const prefixResult = zlib.inflateSync(idatData.subarray(0, idatData.length - 1), {
-                    maxOutputLength: MAX_DECOMPRESSED_PLUS
-                });
-                if (prefixResult.length === decompressed.length && Buffer.compare(prefixResult, decompressed) === 0) {
-                    trailingBytes = true;
-                }
-            } catch (_) {
-                // Shorter prefix doesn't decompress to same output - no trailing bytes
-            }
-        }
-        if (trailingBytes) {
+        // Reject trailing bytes after the zlib stream (single pass).
+        if (bytesRead !== idatData.length) {
             return false; // Trailing bytes after the zlib stream
         }
 

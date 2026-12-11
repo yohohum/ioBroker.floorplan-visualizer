@@ -2036,7 +2036,7 @@ tests.integration(adapterDir, {
             });
 
             // Trailing bytes of various lengths after zlib stream
-            const trailingLengths = [1, 8, 9, 64];
+            const trailingLengths = [1, 8, 9, 64, 1024];
             for (const trailingBytes of trailingLengths) {
                 const tb = trailingBytes;
                 it(`should reject PNG with trailing ${tb} bytes after zlib stream in IDAT`, async function () {

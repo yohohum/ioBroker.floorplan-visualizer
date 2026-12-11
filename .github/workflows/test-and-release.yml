@@ -71,9 +71,68 @@ jobs:
           os: ${{ matrix.os }}
           node-version: ${{ matrix.node-version }}
 
+  verify-adam7-fixtures:
+    name: Verify Adam7 Fixtures (Independent Decoder)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Install Pillow
+        run: pip install --quiet pillow
+
+      - name: Independently decode Adam7 fixtures
+        run: |
+          python3 - <<'PY'
+          from PIL import Image
+          import PIL
+
+          print('Independent decoder: Pillow (PIL)', PIL.__version__)
+
+          fixtures = {
+              'test/integration/fixtures/valid_adam7.png': {'size': (8, 8), 'mode': 'RGB', 'raw_bytes': 192},
+              'test/integration/fixtures/valid_adam7_small.png': {'size': (1, 1), 'mode': 'RGB', 'raw_bytes': 3},
+          }
+
+          ok = True
+          for path, expected in fixtures.items():
+              im = Image.open(path)
+              im.load()  # full decode; raises on any error
+              assert im.format == 'PNG', f'{path}: format'
+              assert im.mode == expected['mode'], f'{path}: mode'
+              assert im.size == expected['size'], f'{path}: size {im.size} != {expected["size"]}'
+              assert im.getbands() == ('R', 'G', 'B'), f'{path}: bands'
+              raw = im.tobytes()
+              assert len(raw) == expected['raw_bytes'], f'{path}: raw bytes {len(raw)} != {expected["raw_bytes"]}'
+              print(f'OK {path}: format=PNG mode={im.mode} size={im.size} raw_bytes={len(raw)} pixels={len(raw)//3}')
+              ok = ok and True
+
+          # Corrupted fixture must fail to decode independently
+          bad = 'test/integration/fixtures/corrupted_adam7.png'
+          failed = False
+          try:
+              im = Image.open(bad)
+              im.load()
+          except Exception as e:
+              failed = True
+              print(f'REJECTED (expected) {bad}: {type(e).__name__}: {e}')
+          assert failed, f'{bad}: should have failed to decode but did not'
+          ok = ok and failed
+
+          if not ok:
+              import sys
+              sys.exit(1)
+          print('ALL ADAM7 FIXTURE VERIFICATIONS PASSED')
+          PY
+
   deploy:
     name: Deploy
-    needs: [check-and-lint, adapter-tests]
+    needs: [check-and-lint, adapter-tests, verify-adam7-fixtures]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
