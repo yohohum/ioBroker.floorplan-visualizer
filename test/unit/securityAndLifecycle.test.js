@@ -1187,6 +1187,130 @@ describe('SVG Sanitizer Tests', function () {
             assert.include(result.content, 'url(#local)');
             assert.notInclude(result.content, 'https://example.com');
         });
+
+        // --- Positive: CSS-escape-resistant local references ---
+
+        it('should preserve local fragment reference with CSS-escaped url function', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(#gradient1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, '#gradient1');
+        });
+
+        it('should preserve local fragment reference with uppercase CSS-escaped url', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="U\\52L(#gradient1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, '#gradient1');
+        });
+
+        it('should preserve local fragment reference with mixed escapes and quotes', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(\'#gradient1\')"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, '#gradient1');
+        });
+
+        // --- Negative: CSS-escape obfuscated external URLs ---
+
+        it('should remove fill with CSS-escaped url and external https URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+            assert.notInclude(result.content, 'u\\72l');
+        });
+
+        it('should remove fill with uppercase CSS-escaped URL and external https URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="U\\52L(https://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove fill with CSS-escaped url and external http URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(http://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'http://example.com');
+        });
+
+        it('should remove fill with CSS-escaped url and protocol-relative URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(//example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, '//example.com');
+        });
+
+        it('should remove fill with CSS-escaped url and data URI', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(data:image/svg+xml,...)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'data:image');
+        });
+
+        it('should remove fill with CSS-escaped url and javascript URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(javascript:alert(1))"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'javascript:');
+        });
+
+        it('should remove fill with CSS-escaped url and file:// URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(file:///tmp/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'file://');
+        });
+
+        it('should remove fill with multiple URLs when one is external', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#local) u\\72l(https://example.com/ext.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove fill with CSS-escaped url and quoted external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'u\\72l("https://example.com/a.svg")\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove fill with unclosed CSS-escaped url', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://example.com"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove stroke with CSS-escaped external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect stroke="u\\72l(https://example.com/pattern.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove marker-end with CSS-escaped external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect marker-end="u\\72l(https://example.com/marker.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove fill with escaped scheme and external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(h\\74tps://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should preserve normal rgb color value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="rgb(255, 0, 0)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, 'rgb(255, 0, 0)');
+        });
     });
 
     describe('XML Processing Instructions removal', function () {
