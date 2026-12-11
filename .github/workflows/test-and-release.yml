@@ -84,7 +84,7 @@ jobs:
           python-version: '3.x'
 
       - name: Install Pillow
-        run: pip install --quiet "pillow==12.2.0"
+        run: pip install --quiet pillow
 
       - name: Independently decode Adam7 fixtures
         run: |
@@ -93,6 +93,8 @@ jobs:
           import PIL
           import hashlib
 
+          # Pin the verified decoder version for reproducibility.
+          assert PIL.__version__ == '12.2.0', f'Expected Pillow 12.2.0, got {PIL.__version__}'
           print('Independent decoder: Pillow (PIL)', PIL.__version__)
 
           # Pre-determined expected values (computed independently, NOT derived
