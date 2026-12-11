@@ -1266,6 +1266,72 @@ describe('SVG Sanitizer Tests', function () {
         });
     });
 
+    describe('SVG element namespace enforcement', function () {
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+
+        function assertElementNS(result, tagName, expectedNS) {
+            assert.isTrue(result.valid, 'sanitizeSvgContent should return valid');
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName(tagName)[0];
+            assert.isNotNull(el, tagName + ' element should exist in sanitized result');
+            assert.equal(el.namespaceURI, expectedNS, tagName + ' namespaceURI should be ' + expectedNS);
+        }
+
+        function assertElementRemoved(result, tagName) {
+            assert.isTrue(result.valid, 'sanitizeSvgContent should return valid');
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const els = resultDoc.getElementsByTagName(tagName);
+            assert.isTrue(els.length === 0, tagName + ' element should not exist in sanitized result');
+        }
+
+        // --- Positive: SVG namespace elements preserved ---
+
+        it('should preserve rect in SVG namespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="50" height="50"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertElementNS(result, 'rect', SVG_NS);
+        });
+
+        // --- Negative: elements with wrong namespace removed ---
+
+        it('should remove rect with XHTML namespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml"><rect xhtml:x="10" xmlns="http://www.w3.org/1999/xhtml"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertElementRemoved(result, 'rect');
+        });
+
+        it('should remove linearGradient with wrong namespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient xmlns="http://www.w3.org/1999/xhtml" id="g"/></linearGradient></defs><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertElementRemoved(result, 'linearGradient');
+        });
+
+        it('should remove nested element that switches default namespace to XHTML', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><g><rect xmlns="http://www.w3.org/1999/xhtml" x="10"/></g></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertElementRemoved(result, 'rect');
+        });
+
+        it('should preserve valid SVG element after element with wrong namespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect xmlns="http://www.w3.org/1999/xhtml" x="10"/><rect x="20" y="20"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rects = resultDoc.getElementsByTagName('rect');
+            assert.equal(rects.length, 1, 'Exactly one rect should remain after namespace filtering');
+            assert.equal(rects[0].namespaceURI, SVG_NS, 'Remaining rect should be in SVG namespace');
+            assert.equal(rects[0].getAttribute('x'), '20', 'Remaining rect should have x=20');
+        });
+
+        // --- Negative: root SVG with wrong namespace rejected ---
+
+        it('should reject root SVG with wrong namespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/1999/xhtml"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isFalse(result.valid);
+            assert.include(result.error, 'namespace');
+        });
+    });
+
     describe('External URL blocking in url() attribute values', function () {
         // Helper: assert that an attribute was removed from the result via DOM parsing
         function assertAttrRemoved(result, attrName) {
