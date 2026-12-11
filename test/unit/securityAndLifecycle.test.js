@@ -9,6 +9,7 @@ const assert = chai.assert;
 
 // Import the validator functions
 const { validateConfig } = require('../../lib/configValidator');
+const { sanitizeSvgContent } = require('../../lib/svgSanitizer');
 
 // Mock adapter for testing main.js functions
 class MockAdapter {
@@ -315,166 +316,6 @@ class MockAdapter {
             }
         }
     }
-}
-
-// Create a mock DOMParser/XMLSerializer for SVG sanitization tests
-const { DOMParser, XMLSerializer } = require('xmldom');
-
-function sanitizeSvgContent(svgContent) {
-    if (typeof svgContent !== 'string') {
-        return { valid: false, error: 'SVG content must be a string' };
-    }
-    if (!svgContent.trim()) {
-        return { valid: false, error: 'SVG content is empty' };
-    }
-    const MAX_SVG_SIZE = 1024 * 1024;
-    if (Buffer.byteLength(svgContent, 'utf8') > MAX_SVG_SIZE) {
-        return { valid: false, error: 'SVG content exceeds maximum size' };
-    }
-
-    // XXE protection: reject DOCTYPE declarations and external entity references
-    const doctypePattern = /<!DOCTYPE\s+/i;
-    const entityPattern = /<!ENTITY\s+/i;
-    if (doctypePattern.test(svgContent) || entityPattern.test(svgContent)) {
-        return { valid: false, error: 'SVG contains DOCTYPE or entity declarations which are not allowed' };
-    }
-
-    let doc;
-    let parseError = null;
-    try {
-        const parser = new DOMParser({
-            errorHandler: {
-                warning: (msg) => { parseError = msg; },
-                error: (msg) => { parseError = msg; },
-                fatalError: (msg) => { parseError = msg; }
-            },
-            locator: {},
-        });
-        doc = parser.parseFromString(svgContent, 'image/svg+xml');
-    } catch (e) {
-        return { valid: false, error: 'Invalid SVG XML' };
-    }
-    if (parseError) {
-        return { valid: false, error: 'Invalid SVG XML: parse error' };
-    }
-    const parserErrors = doc.getElementsByTagName('parsererror');
-    if (parserErrors.length > 0) {
-        return { valid: false, error: 'Invalid SVG XML' };
-    }
-    const svgRoot = doc.documentElement;
-    if (!svgRoot || svgRoot.tagName !== 'svg') {
-        return { valid: false, error: 'SVG root element not found' };
-    }
-    if (svgRoot.namespaceURI !== 'http://www.w3.org/2000/svg') {
-        return { valid: false, error: 'Invalid SVG namespace' };
-    }
-    const allowedElements = new Set([
-        'svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
-        'path', 'text', 'tspan', 'defs', 'symbol',
-        'marker', 'pattern', 'linearGradient', 'radialGradient', 'stop',
-        'clipPath', 'mask', 'filter', 'feGaussianBlur', 'feOffset', 'feBlend',
-        'feComposite', 'feFlood', 'feColorMatrix', 'feComponentTransfer',
-        'feFuncR', 'feFuncG', 'feFuncB', 'feFuncA', 'feMorphology', 'feTile',
-        'feTurbulence', 'feDisplacementMap', 'feConvolveMatrix',
-        'metadata', 'title', 'desc'
-    ]);
-    const allowedAttributes = new Set([
-        'id', 'class', 'transform', 'display', 'visibility', 'opacity',
-        'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
-        'width', 'height', 'd', 'points', 'pathLength', 'textLength',
-        'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor',
-        'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
-        'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'fill-opacity',
-        'fill-rule', 'clip-rule', 'marker-start', 'marker-mid', 'marker-end',
-        'gradientUnits', 'gradientTransform', 'spreadMethod', 'offset', 'stop-color', 'stop-opacity',
-        'preserveAspectRatio', 'viewBox', 'version', 'baseProfile', 'xmlns',
-        'xml:space', 'xml:lang', 'lang', 'in', 'in2', 'result', 'operator', 'k1', 'k2', 'k3', 'k4',
-        'radius', 'dx', 'dy', 'rotate', 'lengthAdjust', 'filterUnits', 'primitiveUnits',
-        'kernelMatrix', 'kernelUnitLength', 'order', 'exponent', 'baseFrequency', 'numOctaves',
-        'seed', 'stitchTiles', 'type', 'values', 'keyTimes', 'keySplines', 'calcMode',
-        'begin', 'end', 'dur', 'repeatCount', 'repeatDur', 'min', 'max', 'by', 'from', 'to'
-    ]);
-
-    // Limit nesting depth to prevent resource exhaustion
-    const MAX_NESTING_DEPTH = 100;
-    let currentDepth = 0;
-
-    const sanitizeNode = (node) => {
-        if (node.nodeType === 8) {
-            node.parentNode?.removeChild(node);
-            return;
-        }
-        if (node.nodeType === 1) {
-            // Check nesting depth
-            currentDepth++;
-            if (currentDepth > MAX_NESTING_DEPTH) {
-                currentDepth--;
-                const textContent = node.textContent || '';
-                if (textContent.trim()) {
-                    const textNode = node.ownerDocument.createTextNode(textContent);
-                    node.parentNode?.replaceChild(textNode, node);
-                } else {
-                    node.parentNode?.removeChild(node);
-                }
-                return;
-            }
-            const tagName = node.tagName;
-            if (!allowedElements.has(tagName)) {
-                const textContent = node.textContent || '';
-                if (textContent.trim()) {
-                    const textNode = node.ownerDocument.createTextNode(textContent);
-                    node.parentNode?.replaceChild(textNode, node);
-                } else {
-                    node.parentNode?.removeChild(node);
-                }
-                currentDepth--;
-                return;
-            }
-            const attrsToRemove = [];
-            for (let i = 0; i < node.attributes.length; i++) {
-                const attr = node.attributes[i];
-                const attrName = attr.name.toLowerCase();
-                const attrValue = attr.value;
-                if (!allowedAttributes.has(attrName)) {
-                    attrsToRemove.push(attr.name);
-                    continue;
-                }
-                if (attrValue.includes('javascript:') || 
-                    attrValue.includes('data:') ||
-                    attrValue.includes('vbscript:') ||
-                    attrValue.includes('expression(')) {
-                    attrsToRemove.push(attr.name);
-                    continue;
-                }
-                if (attrName === 'style' && attrValue) {
-                    const dangerousCssPatterns = [
-                        /expression\s*\(/gi,
-                        /behavior\s*:/gi,
-                        /-moz-binding/gi,
-                        /url\s*\(\s*['"]?\s*javascript:/gi,
-                        /@import/gi,
-                    ];
-                    for (const pattern of dangerousCssPatterns) {
-                        if (pattern.test(attrValue)) {
-                            attrsToRemove.push(attr.name);
-                            break;
-                        }
-                    }
-                }
-            }
-            for (const attrName of attrsToRemove) {
-                node.removeAttribute(attrName);
-            }
-            const children = Array.from(node.childNodes);
-            for (const child of children) {
-                sanitizeNode(child);
-            }
-            currentDepth--;
-        }
-    };
-    sanitizeNode(doc.documentElement);
-    const serializer = new XMLSerializer();
-    return { valid: true, content: serializer.serializeToString(doc) };
 }
 
 function buildPublicPresentationConfig(config) {
@@ -1336,6 +1177,31 @@ describe('SVG Sanitizer Tests', function () {
             assert.isFalse(result.valid);
             assert.include(result.error, 'entity');
         });
+    });
+});
+
+describe('Production upload path uses shared SVG sanitizer', function () {
+    it('main.js imports sanitizeSvgContent from lib/svgSanitizer', function () {
+        const mainSource = fs.readFileSync(path.join(__dirname, '..', '..', 'main.js'), 'utf8');
+        assert.include(mainSource, 'require(\'./lib/svgSanitizer\')', 'main.js should import sanitizeSvgContent from lib/svgSanitizer');
+        assert.include(mainSource, 'sanitizeSvgContent(data.toString', 'production upload path should call sanitizeSvgContent');
+    });
+
+    it('shared sanitizer is the single source of truth for production and tests', function () {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="100" height="100" fill="red"/></svg>';
+        const result = sanitizeSvgContent(svg);
+        assert.isTrue(result.valid, 'Shared sanitizer should accept valid SVG');
+        assert.isString(result.content, 'Shared sanitizer should return sanitized content');
+        assert.include(result.content, '<rect');
+    });
+
+    it('production sanitizer rejects dangerous SVG identically to test copy', function () {
+        const dangerousSvg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect/></svg>';
+        const result = sanitizeSvgContent(dangerousSvg);
+        assert.isTrue(result.valid);
+        // Disallowed <script> element is stripped (replaced with text or removed)
+        assert.notInclude(result.content, '<script');
+        assert.notInclude(result.content, '</script');
     });
 });
 
