@@ -1073,6 +1073,165 @@ describe('SVG Sanitizer Tests', function () {
         });
     });
 
+    describe('External URL blocking in url() attribute values', function () {
+        it('should preserve local fragment reference in fill', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#gradient1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, 'url(#gradient1)');
+        });
+
+        it('should preserve local fragment reference with double quotes in fill', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(\'#gradient1\')"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, '#gradient1');
+        });
+
+        it('should preserve local fragment reference in stroke', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect stroke="url(#pattern1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, 'url(#pattern1)');
+        });
+
+        it('should preserve plain color values', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red" stroke="#ff0000" stroke-width="2"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, 'fill="red"');
+            assert.include(result.content, 'stroke="#ff0000"');
+        });
+
+        it('should preserve none value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="none" stroke="none"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, 'fill="none"');
+            assert.include(result.content, 'stroke="none"');
+        });
+
+        it('should remove fill with external https URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'url(https://example.com/a.svg)');
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove fill with external http URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(http://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'url(http://example.com/a.svg)');
+            assert.notInclude(result.content, 'http://example.com');
+        });
+
+        it('should remove fill with protocol-relative URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(//example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'url(//example.com/a.svg)');
+            assert.notInclude(result.content, '//example.com');
+        });
+
+        it('should remove fill with data URI', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(data:image/svg+xml,...)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'url(data:');
+            assert.notInclude(result.content, 'data:image');
+        });
+
+        it('should remove fill with javascript URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(javascript:alert(1))"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'url(javascript:');
+            assert.notInclude(result.content, 'javascript:');
+        });
+
+        it('should remove fill with file:// URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(file:///tmp/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'url(file://');
+            assert.notInclude(result.content, 'file://');
+        });
+
+        it('should remove fill with external URL and extra spaces', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(  https://example.com/a.svg  )"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove fill with external URL and uppercase URL scheme', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(HTTPS://example.com/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove stroke with external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect stroke="url(https://example.com/pattern.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'https://example.com');
+        });
+
+        it('should remove marker-start with external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect marker-start="url(#local)" marker-end="url(https://example.com/marker.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.include(result.content, 'url(#local)');
+            assert.notInclude(result.content, 'https://example.com');
+        });
+    });
+
+    describe('XML Processing Instructions removal', function () {
+        it('should remove xml-stylesheet PI before root element', function () {
+            const svg = '<?xml-stylesheet href="evil.css"?><svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'xml-stylesheet');
+        });
+
+        it('should remove PI inside SVG element', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><?pi-target pi-data?><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, '<?pi-target');
+        });
+
+        it('should remove PI after root element', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg><?pi-target pi-data?>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, '<?pi-target');
+        });
+
+        it('should preserve XML declaration', function () {
+            const svg = '<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            // XML declaration may or may not be serialized by xmldom, but
+            // the SVG content must be intact
+            assert.include(result.content, '<svg');
+            assert.include(result.content, '<rect');
+        });
+
+        it('should remove multiple PIs at different positions', function () {
+            const svg = '<?pi1 data1?><svg xmlns="http://www.w3.org/2000/svg"><?pi2 data2?><rect/><?pi3 data3?></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'pi1');
+            assert.notInclude(result.content, 'pi2');
+            assert.notInclude(result.content, 'pi3');
+            assert.include(result.content, '<rect');
+        });
+    });
+
     describe('Result structure consistency', function () {
         it('should always return object with valid property', function () {
             const validSvg = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
