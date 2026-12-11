@@ -1074,6 +1074,139 @@ describe('SVG Sanitizer Tests', function () {
         });
     });
 
+    describe('CamelCase SVG attribute preservation', function () {
+        function assertAttrKept(result, tagName, attrName, expectedValue) {
+            assert.isTrue(result.valid, 'sanitizeSvgContent should return valid');
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName(tagName)[0];
+            assert.isNotNull(el, tagName + ' element should exist in sanitized result');
+            assert.isTrue(el.hasAttribute(attrName), attrName + ' attribute should be kept');
+            if (expectedValue !== undefined) {
+                assert.equal(el.getAttribute(attrName), expectedValue, attrName + ' should equal ' + expectedValue);
+            }
+        }
+
+        function assertAttrRemoved(result, tagName, attrName) {
+            assert.isTrue(result.valid, 'sanitizeSvgContent should return valid');
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName(tagName)[0];
+            assert.isNotNull(el, tagName + ' element should exist in sanitized result');
+            assert.isFalse(el.hasAttribute(attrName), attrName + ' attribute should be removed');
+        }
+
+        // --- Positive: camelCase attributes preserved ---
+
+        it('should preserve viewBox on svg', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'svg', 'viewBox', '0 0 100 100');
+        });
+
+        it('should preserve preserveAspectRatio on svg', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'svg', 'preserveAspectRatio', 'xMidYMid meet');
+        });
+
+        it('should preserve gradientUnits and gradientTransform on linearGradient', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" gradientTransform="scale(2)"/></linearGradient></defs><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'linearGradient', 'gradientUnits', 'userSpaceOnUse');
+            assertAttrKept(result, 'linearGradient', 'gradientTransform', 'scale(2)');
+        });
+
+        it('should preserve spreadMethod on radialGradient', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="g" spreadMethod="reflect"/></radialGradient></defs><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'radialGradient', 'spreadMethod', 'reflect');
+        });
+
+        it('should preserve filterUnits and primitiveUnits on filter', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f" filterUnits="userSpaceOnUse" primitiveUnits="objectBoundingBox"><feGaussianBlur/></filter></defs><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'filter', 'filterUnits', 'userSpaceOnUse');
+            assertAttrKept(result, 'filter', 'primitiveUnits', 'objectBoundingBox');
+        });
+
+        it('should preserve stdDeviation on feGaussianBlur', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><filter id="f"><feGaussianBlur stdDeviation="3"/></filter></defs><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feGaussianBlur', 'stdDeviation', '3');
+        });
+
+        it('should preserve several camelCase attributes simultaneously', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="g" gradientUnits="objectBoundingBox" gradientTransform="rotate(45)" spreadMethod="pad"/><filter id="f" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="2"/></filter></defs><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'svg', 'viewBox', '0 0 100 100');
+            assertAttrKept(result, 'svg', 'preserveAspectRatio', 'none');
+            assertAttrKept(result, 'linearGradient', 'gradientUnits', 'objectBoundingBox');
+            assertAttrKept(result, 'linearGradient', 'gradientTransform', 'rotate(45)');
+            assertAttrKept(result, 'linearGradient', 'spreadMethod', 'pad');
+            assertAttrKept(result, 'filter', 'filterUnits', 'objectBoundingBox');
+            assertAttrKept(result, 'filter', 'primitiveUnits', 'userSpaceOnUse');
+            assertAttrKept(result, 'feGaussianBlur', 'stdDeviation', '2');
+        });
+
+        // --- Negative: event handlers rejected regardless of case ---
+
+        it('should remove onload event handler', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect onload="alert(1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'onload');
+        });
+
+        it('should remove ONLOAD event handler', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect ONLOAD="alert(1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'ONLOAD');
+        });
+
+        it('should remove onclick event handler', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect onclick="alert(1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'onclick');
+        });
+
+        it('should remove ONCLICK event handler', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect ONCLICK="alert(1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'ONCLICK');
+        });
+
+        // --- Negative: href and xlink:href rejected ---
+
+        it('should remove href attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><a href="http://evil.com"><rect/></a></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'href=');
+        });
+
+        it('should remove xlink:href attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><rect xlink:href="#r"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'xlink:href');
+        });
+
+        // --- Negative: unknown attributes rejected ---
+
+        it('should remove unknown attributes', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect custom-attr="value" data-test="1"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'custom-attr');
+            assertAttrRemoved(result, 'rect', 'data-test');
+        });
+
+        // --- Negative: invalid casing of security-sensitive attributes ---
+
+        it('should remove javascript: href regardless of casing', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><a Href="javascript:alert(1)"><rect/></a></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assert.notInclude(result.content, 'javascript:');
+        });
+    });
+
     describe('External URL blocking in url() attribute values', function () {
         // Helper: assert that an attribute was removed from the result via DOM parsing
         function assertAttrRemoved(result, attrName) {
