@@ -1301,7 +1301,7 @@ describe('SVG Sanitizer Tests', function () {
         });
 
         it('should remove linearGradient with wrong namespace', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient xmlns="http://www.w3.org/1999/xhtml" id="g"/></linearGradient></defs><rect/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient xmlns="http://www.w3.org/1999/xhtml" id="g"></linearGradient></defs><rect/></svg>';
             const result = sanitizeSvgContent(svg);
             assertElementRemoved(result, 'linearGradient');
         });
