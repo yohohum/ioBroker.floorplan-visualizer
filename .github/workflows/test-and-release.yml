@@ -137,9 +137,8 @@ jobs:
               raw = im.tobytes()
               raw_sha = hashlib.sha256(raw).hexdigest()
               assert raw_sha == exp['raw_sha256'], f'{path}: raw sha256 {raw_sha} != {exp["raw_sha256"]}'
-              # Pillow 13: get_flattened_data() returns band values; regroup into pixel tuples.
-              flat = list(im.get_flattened_data())
-              px = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
+              # Pillow 13: get_flattened_data() returns pixel tuples directly.
+              px = list(im.get_flattened_data())
               assert px == exp['pixels'], f'{path}: pixels {px} != {exp["pixels"]}'
               print(f'OK {path}: format=PNG mode={im.mode} size={im.size} raw_sha256={raw_sha} pixels={len(px)}')
               ok = ok and True
