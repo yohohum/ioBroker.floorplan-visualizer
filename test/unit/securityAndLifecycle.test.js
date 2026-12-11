@@ -1147,6 +1147,65 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrKept(result, 'feGaussianBlur', 'stdDeviation', '2');
         });
 
+        // --- Positive: lowercase attributes preserved ---
+
+        it('should preserve id attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="r1"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'rect', 'id', 'r1');
+        });
+
+        it('should preserve class attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect class="foo"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'rect', 'class', 'foo');
+        });
+
+        it('should preserve width and height attributes', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="100" height="50"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'rect', 'width', '100');
+            assertAttrKept(result, 'rect', 'height', '50');
+        });
+
+        // --- Negative: incorrectly capitalized attribute names removed ---
+
+        it('should remove ID attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect ID="r1"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'ID');
+        });
+
+        it('should remove CLASS attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect CLASS="foo"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'CLASS');
+        });
+
+        it('should remove WIDTH attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect WIDTH="100"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'WIDTH');
+        });
+
+        it('should remove HEIGHT attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect HEIGHT="50"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'rect', 'HEIGHT');
+        });
+
+        it('should remove VIEWBOX attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" VIEWBOX="0 0 100 100"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'svg', 'VIEWBOX');
+        });
+
+        it('should remove PRESERVEASPECTRATIO attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" PRESERVEASPECTRATIO="xMidYMid meet"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'svg', 'PRESERVEASPECTRATIO');
+        });
+
         // --- Negative: event handlers rejected regardless of case ---
 
         it('should remove onload event handler', function () {
