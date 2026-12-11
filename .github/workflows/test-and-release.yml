@@ -84,35 +84,62 @@ jobs:
           python-version: '3.x'
 
       - name: Install Pillow
-        run: pip install --quiet pillow
+        run: pip install --quiet "pillow==12.2.0"
 
       - name: Independently decode Adam7 fixtures
         run: |
           python3 - <<'PY'
           from PIL import Image
           import PIL
+          import hashlib
 
           print('Independent decoder: Pillow (PIL)', PIL.__version__)
 
-          fixtures = {
-              'test/integration/fixtures/valid_adam7.png': {'size': (8, 8), 'mode': 'RGB', 'raw_bytes': 192},
-              'test/integration/fixtures/valid_adam7_small.png': {'size': (1, 1), 'mode': 'RGB', 'raw_bytes': 3},
+          # Pre-determined expected values (computed independently, NOT derived
+          # from the fixture files at verification time).
+          expected = {
+              'test/integration/fixtures/valid_adam7.png': {
+                  'size': (8, 8),
+                  'mode': 'RGB',
+                  'bands': ('R', 'G', 'B'),
+                  'raw_sha256': 'bb7203ae2b5a7c82b5b3598a0a41ead6af85f8b9203419b07d447454cdb7ae86',
+                  'pixels': [
+                      (0, 0, 0), (32, 0, 16), (64, 0, 32), (96, 0, 48), (128, 0, 64), (160, 0, 80), (192, 0, 96), (224, 0, 112),
+                      (0, 32, 16), (32, 32, 32), (64, 32, 48), (96, 32, 64), (128, 32, 80), (160, 32, 96), (192, 32, 112), (224, 32, 128),
+                      (0, 64, 32), (32, 64, 48), (64, 64, 64), (96, 64, 80), (128, 64, 96), (160, 64, 112), (192, 64, 128), (224, 64, 144),
+                      (0, 96, 48), (32, 96, 64), (64, 96, 80), (96, 96, 96), (128, 96, 112), (160, 96, 128), (192, 96, 144), (224, 96, 160),
+                      (0, 128, 64), (32, 128, 80), (64, 128, 96), (96, 128, 112), (128, 128, 128), (160, 128, 144), (192, 128, 160), (224, 128, 176),
+                      (0, 160, 80), (32, 160, 96), (64, 160, 112), (96, 160, 128), (128, 160, 144), (160, 160, 160), (192, 160, 176), (224, 160, 192),
+                      (0, 192, 96), (32, 192, 112), (64, 192, 128), (96, 192, 144), (128, 192, 160), (160, 192, 176), (192, 192, 192), (224, 192, 208),
+                      (0, 224, 112), (32, 224, 128), (64, 224, 144), (96, 224, 160), (128, 224, 176), (160, 224, 192), (192, 224, 208), (224, 224, 224),
+                  ],
+              },
+              'test/integration/fixtures/valid_adam7_small.png': {
+                  'size': (1, 1),
+                  'mode': 'RGB',
+                  'bands': ('R', 'G', 'B'),
+                  'raw_sha256': '7fa54a42524916a1648ec76ce75d295024840b7a3a4f4bbaf3e43155d0014767',
+                  'pixels': [(255, 0, 0)],
+              },
           }
 
           ok = True
-          for path, expected in fixtures.items():
+          for path, exp in expected.items():
               im = Image.open(path)
               im.load()  # full decode; raises on any error
-              assert im.format == 'PNG', f'{path}: format'
-              assert im.mode == expected['mode'], f'{path}: mode'
-              assert im.size == expected['size'], f'{path}: size {im.size} != {expected["size"]}'
-              assert im.getbands() == ('R', 'G', 'B'), f'{path}: bands'
+              assert im.format == 'PNG', f'{path}: format {im.format} != PNG'
+              assert im.mode == exp['mode'], f'{path}: mode {im.mode} != {exp["mode"]}'
+              assert im.size == exp['size'], f'{path}: size {im.size} != {exp["size"]}'
+              assert im.getbands() == exp['bands'], f'{path}: bands {im.getbands()} != {exp["bands"]}'
               raw = im.tobytes()
-              assert len(raw) == expected['raw_bytes'], f'{path}: raw bytes {len(raw)} != {expected["raw_bytes"]}'
-              print(f'OK {path}: format=PNG mode={im.mode} size={im.size} raw_bytes={len(raw)} pixels={len(raw)//3}')
+              raw_sha = hashlib.sha256(raw).hexdigest()
+              assert raw_sha == exp['raw_sha256'], f'{path}: raw sha256 {raw_sha} != {exp["raw_sha256"]}'
+              px = list(im.getdata())
+              assert px == exp['pixels'], f'{path}: pixels {px} != {exp["pixels"]}'
+              print(f'OK {path}: format=PNG mode={im.mode} size={im.size} raw_sha256={raw_sha} pixels={len(px)}')
               ok = ok and True
 
-          # Corrupted fixture must fail to decode independently
+          # Corrupted fixture must fail to decode independently (negative test).
           bad = 'test/integration/fixtures/corrupted_adam7.png'
           failed = False
           try:
