@@ -1106,13 +1106,13 @@ describe('SVG Sanitizer Tests', function () {
         it('should preserve local fragment reference with double quotes in fill', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url("#gradient1")\'/></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'fill');
+            assertAttrKept(result, 'fill', 'url("#gradient1")');
         });
 
         it('should preserve local fragment reference with single quotes in fill', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(\'#gradient1\')"/></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'fill');
+            assertAttrKept(result, 'fill', 'url(\'#gradient1\')');
         });
 
         it('should preserve plain color values', function () {
@@ -1154,21 +1154,21 @@ describe('SVG Sanitizer Tests', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u/**/rl(#gradient1)"/></svg>';
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid);
-            assertAttrKept(result, 'fill');
+            assertAttrKept(result, 'fill', 'u/**/rl(#gradient1)');
         });
 
         it('should preserve local fragment reference with CSS comment before (', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url/**/(#gradient1)"/></svg>';
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid);
-            assertAttrKept(result, 'fill');
+            assertAttrKept(result, 'fill', 'url/**/(#gradient1)');
         });
 
         it('should preserve local fragment reference with comments and escapes combined', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u/**/\\\\72l(\'#gradient1\')"/></svg>';
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid);
-            assertAttrKept(result, 'fill');
+            assertAttrKept(result, 'fill', 'u/**/\\\\72l(\'#gradient1\')');
         });
 
         // --- Negative: CSS-comment obfuscated external URLs ---
@@ -1412,6 +1412,45 @@ describe('SVG Sanitizer Tests', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(\'https://example.com/a)b.svg\')"/></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrRemoved(result, 'fill');
+        });
+
+        // --- Negative: malformed url() tokens (junk after quoted fragment) ---
+
+        it('should remove fill with quoted fragment followed by junk (double quotes)', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url("#local"junk)\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with quoted fragment followed by junk (single quotes)', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(\'#local\'junk)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with quoted fragment followed by external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url("#local" https://evil.example)\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with unquoted fragment containing nested parens', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#local(foo))"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        // --- Positive: quoted fragment with parentheses inside quotes ---
+
+        it('should preserve fill with parentheses inside quoted fragment', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url("#local(foo)")\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill', 'url("#local(foo)")');
         });
 
         // --- Negative: multiple URLs ---
