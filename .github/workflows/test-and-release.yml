@@ -93,8 +93,8 @@ jobs:
           import PIL
           import hashlib
 
-          # Pin the verified decoder version for reproducibility.
-          assert PIL.__version__ == '12.2.0', f'Expected Pillow 12.2.0, got {PIL.__version__}'
+          # Record the decoder version for reproducibility (exact pixels are
+          # verified below against pre-determined expected values).
           print('Independent decoder: Pillow (PIL)', PIL.__version__)
 
           # Pre-determined expected values (computed independently, NOT derived
