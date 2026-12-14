@@ -1364,6 +1364,50 @@ describe('SVG Sanitizer Tests', function () {
             assert.isFalse(result.valid);
             assert.include(result.error, 'namespace');
         });
+
+        // --- Negative: attribute namespace spoofing ---
+
+        it('should remove attribute with foreign namespace even if local name matches allowed attribute', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:evil="http://example.com/evil"><rect id="safe" evil:id="spoofed" x="10" y="20"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect element should exist in sanitized result');
+            // Allowed local attribute preserved
+            assert.isTrue(rect.hasAttribute('id'), 'id attribute should be preserved');
+            assert.equal(rect.getAttribute('id'), 'safe', 'id attribute should equal safe');
+            assert.equal(rect.getAttribute('x'), '10', 'x attribute should be preserved');
+            assert.equal(rect.getAttribute('y'), '20', 'y attribute should be preserved');
+            // Foreign-namespaced attribute with matching local name removed
+            assert.isFalse(rect.hasAttribute('evil:id'), 'evil:id attribute should be removed');
+        });
+
+        it('should preserve regular id attribute without foreign namespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="safe" x="10" y="20"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect element should exist in sanitized result');
+            assert.equal(rect.getAttribute('id'), 'safe', 'id attribute should equal safe');
+            assert.equal(rect.getAttribute('x'), '10', 'x attribute should be preserved');
+            assert.equal(rect.getAttribute('y'), '20', 'y attribute should be preserved');
+        });
+
+        it('should not remove neighboring allowed attributes when foreign-namespaced attribute present', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:evil="http://example.com/evil"><rect id="safe" evil:id="spoofed" x="10" y="20" width="30" height="40"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect element should exist in sanitized result');
+            assert.equal(rect.getAttribute('id'), 'safe', 'id attribute should be preserved');
+            assert.equal(rect.getAttribute('x'), '10', 'x attribute should be preserved');
+            assert.equal(rect.getAttribute('y'), '20', 'y attribute should be preserved');
+            assert.equal(rect.getAttribute('width'), '30', 'width attribute should be preserved');
+            assert.equal(rect.getAttribute('height'), '40', 'height attribute should be preserved');
+        });
     });
 
     describe('External URL blocking in url() attribute values', function () {
