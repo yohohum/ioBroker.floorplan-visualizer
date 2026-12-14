@@ -1848,6 +1848,57 @@ describe('SVG Sanitizer Tests', function () {
             assert.isTrue(result.valid);
             assertAttrKept(result, 'fill', 'rgb(255, 0, 0)');
         });
+
+        // --- Negative: CSS-escaped opening paren in url() (bypass fix) ---
+
+        it('should remove fill with hex-escaped opening paren and external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url\\28 https://evil.com/a.svg \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with escaped url and hex-escaped parens around external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l\\28 https://evil.com/a.svg \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with single-char escaped parens around external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url\\(https://evil.com/a.svg\\)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with uppercase URL and hex-escaped parens around external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="Url\\28 https://evil.com/a.svg \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with hex-escaped opening paren and data URI', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url\\28 data:image/svg+xml,... \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with hex-escaped opening paren and javascript URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url\\28 javascript:alert(1) \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with hex-escaped opening paren and protocol-relative URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url\\28 //evil.com/a.svg \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
     });
 
     describe('XML Processing Instructions removal', function () {
