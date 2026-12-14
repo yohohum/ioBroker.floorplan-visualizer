@@ -323,3 +323,177 @@ describe('Session secret behavior', function () {
         assert.include(mainContent, 'sessionSecret && typeof this.config.sessionSecret', 'main.js should check existing session secret before generating');
     });
 });
+
+describe('Editor authorization behavior', function () {
+    const mainPath = path.join(__dirname, '..', '..', 'main.js');
+    const mainContent = fs.readFileSync(mainPath, 'utf8');
+
+    it('should have admin-api-token endpoint for token retrieval', function () {
+        assert.include(mainContent, '/api/admin-api-token', 'main.js should have admin-api-token endpoint');
+    });
+
+    it('should restrict admin-api-token to localhost or same-origin', function () {
+        assert.include(mainContent, 'isLocalhost', 'main.js should check localhost for token endpoint');
+        assert.include(mainContent, 'isSameOrigin', 'main.js should check same-origin for token endpoint');
+    });
+
+    it('should have admin-login endpoint', function () {
+        assert.include(mainContent, '/api/login', 'main.js should have login endpoint');
+    });
+
+    it('should have session check endpoint', function () {
+        assert.include(mainContent, '/api/session', 'main.js should have session check endpoint');
+    });
+
+    it('should have requireAdminAuth middleware', function () {
+        assert.include(mainContent, 'requireAdminAuth', 'main.js should have requireAdminAuth middleware');
+    });
+
+    it('should not log token value in logs', function () {
+        assert.include(mainContent, 'no token material is ever written to logs', 'main.js should not log token values');
+        assert.notInclude(mainContent, 'console.log(token)', 'main.js should not log token');
+        assert.notInclude(mainContent, 'this.log.info(token)', 'main.js should not log token');
+    });
+});
+
+describe('Editor JavaScript syntax', function () {
+    const editorPath = path.join(__dirname, '..', '..', 'www', 'editor.js');
+
+    it('editor.js should exist', function () {
+        assert.isTrue(fs.existsSync(editorPath));
+    });
+
+    it('editor.js should have valid JavaScript syntax', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.doesNotThrow(() => {
+            new Function(content);
+        }, 'editor.js has syntax errors');
+    });
+
+    it('editor.js should have adminFetch function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function adminFetch', 'editor.js should have adminFetch function');
+    });
+
+    it('editor.js should have checkAuth function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function checkAuth', 'editor.js should have checkAuth function');
+    });
+
+    it('editor.js should have doLogin function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function doLogin', 'editor.js should have doLogin function');
+    });
+
+    it('editor.js should have loadConfig function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function loadConfig', 'editor.js should have loadConfig function');
+    });
+});
+
+describe('Presentation HTML', function () {
+    const indexPath = path.join(__dirname, '..', '..', 'www', 'index.html');
+
+    it('should exist', function () {
+        assert.isTrue(fs.existsSync(indexPath));
+    });
+
+    it('should load config from /api/config', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, '/api/config', 'presentation index.html should load config from /api/config');
+    });
+
+    it('should have planImageMissing function', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, 'planImageMissing', 'presentation index.html should have planImageMissing function');
+    });
+
+    it('should have findFloorByParam function', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, 'findFloorByParam', 'presentation index.html should have findFloorByParam function');
+    });
+
+    it('should read floor parameter from URL', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, 'urlParams.get(\'floor\')', 'presentation index.html should read floor parameter from URL');
+    });
+
+    it('should have valid JavaScript syntax', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        const scriptMatch = content.match(/<script>([\s\S]*?)<\/script>/);
+        assert.isNotNull(scriptMatch, 'index.html should contain a script tag');
+        if (scriptMatch) {
+            assert.doesNotThrow(() => {
+                new Function(scriptMatch[1]);
+            }, 'index.html script should have valid JavaScript syntax');
+        }
+    });
+});
+
+describe('Presentation config handling', function () {
+    const { sanitizeConfig, getDefaultConfig, validateConfig } = require('../../lib/configValidator');
+
+    it('should return default config for empty input', function () {
+        const result = getDefaultConfig();
+        assert.isArray(result.floors);
+        assert.equal(result.floors.length, 0);
+    });
+
+    it('should preserve valid config through sanitize', function () {
+        const config = {
+            viewBox: '0 0 100 100',
+            floors: [{
+                id: 'floor_1',
+                name: 'Test Floor',
+                image: '/uploads/test.png',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Layer 1',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Device 1',
+                        objType: 'switch',
+                        stateIds: ['switch.0.test'],
+                        x: 50,
+                        y: 50
+                    }]
+                }]
+            }]
+        };
+        const result = sanitizeConfig(config);
+        assert.equal(result.floors.length, 1);
+        assert.equal(result.floors[0].id, 'floor_1');
+        assert.equal(result.floors[0].name, 'Test Floor');
+    });
+
+    it('should reject invalid config', function () {
+        const result = validateConfig({ floors: [{ id: 123 }] });
+        assert.isFalse(result.isValid());
+    });
+
+    it('should build presentation config with floors', function () {
+        const config = {
+            floors: [{
+                id: 'floor_1',
+                name: 'Test Floor',
+                image: '/uploads/test.png',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Layer 1',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Device 1',
+                        objType: 'switch',
+                        stateIds: ['switch.0.test'],
+                        x: 50,
+                        y: 50
+                    }]
+                }]
+            }]
+        };
+        const sanitized = sanitizeConfig(config);
+        assert.equal(sanitized.floors.length, 1);
+        assert.equal(sanitized.floors[0].id, 'floor_1');
+        assert.equal(sanitized.floors[0].name, 'Test Floor');
+    });
+});

@@ -156,7 +156,7 @@ return true;
 }
 document.addEventListener('DOMContentLoaded',function(){loadConfig();setInterval(pollStates,2000);setInterval(pollConfig,1000);setInterval(checkLocks,1000);window.addEventListener('resize',applyLayout);});
 function planImageMissing(){document.getElementById('planContainer').innerHTML='<div class="loading">План не найден. Изображение не загружено.</div>';}
-function loadConfig(){fetch('/api/config?v='+Date.now()).then(function(r){return r.json();}).then(function(d){config=d;lastConfigJson=JSON.stringify(d);renderStructure();}).catch(function(){document.getElementById('planContainer').innerHTML='<div class="loading">Не удалось загрузить конфигурацию презентации.</div>';});
+function loadConfig(){fetch('/api/config?v='+Date.now()).then(function(r){return r.json();}).then(function(d){config=d;lastConfigJson=JSON.stringify(d);renderStructure();}).catch(function(){document.getElementById('planContainer').innerHTML='<div class="loading">Не удалось загрузить конфигурацию презентации.</div>';});}
 function pollConfig(){fetch('/api/config?v='+Date.now()).then(function(r){return r.json();}).then(function(d){
 var s=JSON.stringify(d);
 if(s!==lastConfigJson){

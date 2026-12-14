@@ -39,6 +39,9 @@ function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split('
 function gv(id){return $(id).value;}
 function sv(id,v){$(id).value=v;}
 
+// Authenticated fetch wrapper for admin API (uses session cookies)
+function adminFetch(url,options){options=options||{};options.headers=options.headers||{};options.headers['Content-Type']='application/json';options.credentials='include';return fetch(url,options).then(function(r){if(!r.ok){return r.json().then(function(e){throw new Error(e.error||'HTTP '+r.status);});}return r.json();}).catch(function(e){showDebug('Ошибка API: '+e.message);throw e;});}
+
 // Get admin API token (localhost only, pre-authentication)
 function getAdminToken(){return fetch('/api/admin-api-token',{method:'GET',headers:{'Content-Type':'application/json'},credentials:'include'}).then(function(r){if(r.ok)return r.json();return null;}).then(function(d){return d?d.token:null;}).catch(function(){return null;});}
 
