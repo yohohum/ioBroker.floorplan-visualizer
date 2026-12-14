@@ -1891,6 +1891,85 @@ describe('SVG Sanitizer Tests', function () {
             assert.notInclude(result.content, 'pi3');
             assert.include(result.content, '<rect');
         });
+
+        // --- Additional PI removal tests with DOM verification ---
+
+        function assertNoProcessingInstructions(doc) {
+            function checkNode(node) {
+                assert.notEqual(node.nodeType, 7, 'Processing instruction node should not be present');
+                if (node.childNodes) {
+                    for (let i = 0; i < node.childNodes.length; i++) {
+                        checkNode(node.childNodes[i]);
+                    }
+                }
+            }
+            checkNode(doc);
+        }
+
+        function findRect(resultDoc) {
+            return resultDoc.getElementsByTagName('rect')[0];
+        }
+
+        it('should remove custom PI between SVG elements and preserve neighbors', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="r1"/><?custom-target custom-data?><text x="5" y="10">hello</text></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoProcessingInstructions(resultDoc);
+
+            const rect = findRect(resultDoc);
+            assert.isNotNull(rect, 'rect element should be preserved');
+            assert.equal(rect.getAttribute('id'), 'r1', 'rect id should be preserved');
+
+            const textEls = resultDoc.getElementsByTagName('text');
+            assert.isAbove(textEls.length, 0, 'text element should be preserved');
+        });
+
+        it('should remove xml-stylesheet PI with external URL', function () {
+            const svg = '<?xml-stylesheet href="http://evil.com/evil.css"?><svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoProcessingInstructions(resultDoc);
+            assert.isNotNull(findRect(resultDoc), 'rect element should be preserved');
+        });
+
+        it('should remove PI before and after root SVG and preserve content', function () {
+            const svg = '<?pi-before data?><svg xmlns="http://www.w3.org/2000/svg"><rect id="r1" x="1" y="2"/></svg><?pi-after data?>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoProcessingInstructions(resultDoc);
+
+            const rect = findRect(resultDoc);
+            assert.isNotNull(rect, 'rect element should be preserved');
+            assert.equal(rect.getAttribute('id'), 'r1', 'rect id should be preserved');
+            assert.equal(rect.getAttribute('x'), '1', 'rect x should be preserved');
+            assert.equal(rect.getAttribute('y'), '2', 'rect y should be preserved');
+        });
+
+        it('should not remove rect, text and their allowed attributes when removing PI', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><?pi-target pi-data?><rect id="rect1" width="100" height="50"/><?pi-target2 data2?><text x="10" y="20">label</text><?pi-target3 data3?></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoProcessingInstructions(resultDoc);
+
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect should be preserved');
+            assert.equal(rect.getAttribute('id'), 'rect1', 'rect id should be preserved');
+            assert.equal(rect.getAttribute('width'), '100', 'rect width should be preserved');
+            assert.equal(rect.getAttribute('height'), '50', 'rect height should be preserved');
+
+            const textEls = resultDoc.getElementsByTagName('text');
+            assert.isAbove(textEls.length, 0, 'text should be preserved');
+            assert.equal(textEls[0].getAttribute('x'), '10', 'text x should be preserved');
+            assert.equal(textEls[0].getAttribute('y'), '20', 'text y should be preserved');
+        });
     });
 
     describe('Result structure consistency', function () {
