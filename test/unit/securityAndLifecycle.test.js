@@ -1972,6 +1972,107 @@ describe('SVG Sanitizer Tests', function () {
         });
     });
 
+    describe('XML comment removal', function () {
+        function assertNoComments(doc) {
+            function checkNode(node) {
+                assert.notEqual(node.nodeType, 8, 'Comment node should not be present');
+                if (node.childNodes) {
+                    for (let i = 0; i < node.childNodes.length; i++) {
+                        checkNode(node.childNodes[i]);
+                    }
+                }
+            }
+            checkNode(doc);
+        }
+
+        function findRect(resultDoc) {
+            return resultDoc.getElementsByTagName('rect')[0];
+        }
+
+        function findText(resultDoc) {
+            return resultDoc.getElementsByTagName('text')[0];
+        }
+
+        it('should remove comment inside SVG between elements', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="r1"/><!-- comment --><text x="5" y="10">hello</text></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoComments(resultDoc);
+
+            const rect = findRect(resultDoc);
+            assert.isNotNull(rect, 'rect element should be preserved');
+            assert.equal(rect.getAttribute('id'), 'r1', 'rect id should be preserved');
+
+            const textEl = findText(resultDoc);
+            assert.isNotNull(textEl, 'text element should be preserved');
+            assert.equal(textEl.textContent, 'hello', 'text content should be preserved');
+        });
+
+        it('should remove comment inside nested group and preserve child elements', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><g><!-- inner comment --><rect id="r2" width="50" height="30"/></g></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoComments(resultDoc);
+
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect inside group should be preserved');
+            assert.equal(rect.getAttribute('id'), 'r2', 'rect id should be preserved');
+            assert.equal(rect.getAttribute('width'), '50', 'rect width should be preserved');
+            assert.equal(rect.getAttribute('height'), '30', 'rect height should be preserved');
+        });
+
+        it('should remove comment before root SVG', function () {
+            const svg = '<!-- leading comment --><svg xmlns="http://www.w3.org/2000/svg"><rect id="r3"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoComments(resultDoc);
+
+            const rect = findRect(resultDoc);
+            assert.isNotNull(rect, 'rect element should be preserved');
+            assert.equal(rect.getAttribute('id'), 'r3', 'rect id should be preserved');
+        });
+
+        it('should remove comment after root SVG', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="r4"/></svg><!-- trailing comment -->';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoComments(resultDoc);
+
+            const rect = findRect(resultDoc);
+            assert.isNotNull(rect, 'rect element should be preserved');
+            assert.equal(rect.getAttribute('id'), 'r4', 'rect id should be preserved');
+        });
+
+        it('should remove multiple comments in different parts of document', function () {
+            const svg = '<!-- c1 --><svg xmlns="http://www.w3.org/2000/svg"><!-- c2 --><rect id="rect1" width="100" height="50"/><!-- c3 --><text x="10" y="20">label</text><!-- c4 --></svg><!-- c5 -->';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            assertNoComments(resultDoc);
+
+            const rect = resultDoc.getElementsByTagName('rect')[0];
+            assert.isNotNull(rect, 'rect should be preserved');
+            assert.equal(rect.getAttribute('id'), 'rect1', 'rect id should be preserved');
+            assert.equal(rect.getAttribute('width'), '100', 'rect width should be preserved');
+            assert.equal(rect.getAttribute('height'), '50', 'rect height should be preserved');
+
+            const textEls = resultDoc.getElementsByTagName('text');
+            assert.isAbove(textEls.length, 0, 'text should be preserved');
+            assert.equal(textEls[0].getAttribute('x'), '10', 'text x should be preserved');
+            assert.equal(textEls[0].getAttribute('y'), '20', 'text y should be preserved');
+            assert.equal(textEls[0].textContent, 'label', 'text content should be preserved');
+        });
+    });
+
     describe('Result structure consistency', function () {
         it('should always return object with valid property', function () {
             const validSvg = '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>';
