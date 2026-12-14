@@ -1819,6 +1819,57 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'fill');
         });
 
+        // --- Additional negative: multiple URLs ---
+
+        it('should remove fill with multiple local URLs followed by external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#g1) url(#g2) url(https://evil.example/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with multiple external URLs', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil1.example/a.svg) url(https://evil2.example/b.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with escaped-paren local URL followed by normal external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url\\28 #g1 \\29 url(https://evil.example/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with normal local URL followed by escaped-paren external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#g1) url\\28 https://evil.example/a.svg \\29"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should preserve fill with multiple local URLs separated by spaces and CSS comment', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#g1) /* between */ url(#g2)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill', 'url(#g1) /* between */ url(#g2)');
+        });
+
+        it('should remove stroke with local URL followed by external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect stroke="url(#marker1) url(https://evil.example/marker.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'stroke');
+        });
+
+        it('should remove marker-end with external URL followed by local URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect marker-end="url(https://evil.example/marker.svg) url(#marker1)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'marker-end');
+        });
+
         // --- Positive: CSS-escaped closing paren in local url() ---
 
         it('should preserve local fragment reference with hex-escaped closing paren', function () {
