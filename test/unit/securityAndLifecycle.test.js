@@ -1557,6 +1557,12 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'fill');
         });
 
+        it('should remove fill with CSS comment between u and escaped r followed by external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u/**/\\72l(https://evil.example/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
         it('should remove fill with multiple URLs when one has CSS comment bypass', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#local) u/**/rl(https://example.com/ext.svg)"/></svg>';
             const result = sanitizeSvgContent(svg);
