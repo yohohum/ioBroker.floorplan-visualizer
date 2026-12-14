@@ -1948,34 +1948,6 @@ class FloorplanVisualizer extends utils.Adapter {
             }
         });
 
-        // Admin API token retrieval (localhost or same-origin only, pre-authentication)
-        // Allows the editor to obtain the auto-generated token on first start.
-        // Access is restricted to localhost or requests from the adapter's own host
-        // to prevent external token enumeration.
-        app.get('/api/admin-api-token', (req, res) => {
-            const ip = req.ip || req.connection.remoteAddress || '';
-            const origin = req.headers.origin || '';
-            const host = req.headers.host || '';
-            const isLocalhost =
-                ip === '127.0.0.1' ||
-                ip === '::1' ||
-                ip === '::ffff:127.0.0.1' ||
-                ip === 'localhost';
-            const isSameOrigin =
-                origin === `http://${host}` ||
-                origin === `https://${host}`;
-            if (!isLocalhost && !isSameOrigin) {
-                return res.status(403).json({ error: 'Forbidden' });
-            }
-            if (req.session && req.session.authenticated) {
-                return res.status(403).json({ error: 'Forbidden' });
-            }
-            if (!self.adminApiToken) {
-                return res.status(404).json({ error: 'Token not available' });
-            }
-            res.json({ token: self.adminApiToken });
-        });
-
         // Admin auth required for all other endpoints
         app.use('/api', self.requireAdminAuth.bind(self));
 

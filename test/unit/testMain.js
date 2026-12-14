@@ -191,10 +191,6 @@ describe('Main module syntax', function () {
         assert.include(mainContent, 'buildPresentationApp', 'main.js should have buildPresentationApp function');
     });
 
-    it('should have admin-api-token endpoint', function () {
-        assert.include(mainContent, '/api/admin-api-token', 'main.js should have admin-api-token endpoint');
-    });
-
     it('should have presentation config GET endpoint', function () {
         assert.include(mainContent, '/api/config', 'main.js should have presentation config GET endpoint');
     });
@@ -328,16 +324,11 @@ describe('Editor authorization behavior', function () {
     const mainPath = path.join(__dirname, '..', '..', 'main.js');
     const mainContent = fs.readFileSync(mainPath, 'utf8');
 
-    it('should have admin-api-token endpoint for token retrieval', function () {
-        assert.include(mainContent, '/api/admin-api-token', 'main.js should have admin-api-token endpoint');
+    it('should NOT have admin-api-token endpoint (token not exposed via HTTP)', function () {
+        assert.notInclude(mainContent, '/api/admin-api-token', 'main.js should NOT have admin-api-token endpoint');
     });
 
-    it('should restrict admin-api-token to localhost or same-origin', function () {
-        assert.include(mainContent, 'isLocalhost', 'main.js should check localhost for token endpoint');
-        assert.include(mainContent, 'isSameOrigin', 'main.js should check same-origin for token endpoint');
-    });
-
-    it('should have admin-login endpoint', function () {
+    it('should have admin-login endpoint for token-based authentication', function () {
         assert.include(mainContent, '/api/login', 'main.js should have login endpoint');
     });
 
@@ -350,9 +341,53 @@ describe('Editor authorization behavior', function () {
     });
 
     it('should not log token value in logs', function () {
-        assert.include(mainContent, 'no token material is ever written to logs', 'main.js should not log token values');
         assert.notInclude(mainContent, 'console.log(token)', 'main.js should not log token');
         assert.notInclude(mainContent, 'this.log.info(token)', 'main.js should not log token');
+    });
+
+    it('should not have getAdminToken function exposed via HTTP', function () {
+        assert.notInclude(mainContent, 'res.json({ token: self.adminApiToken })', 'main.js should not return token via HTTP response');
+    });
+});
+
+describe('Editor JavaScript syntax', function () {
+    const editorPath = path.join(__dirname, '..', '..', 'www', 'editor.js');
+
+    it('editor.js should exist', function () {
+        assert.isTrue(fs.existsSync(editorPath));
+    });
+
+    it('editor.js should have valid JavaScript syntax', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.doesNotThrow(() => {
+            new Function(content);
+        }, 'editor.js has syntax errors');
+    });
+
+    it('editor.js should have adminFetch function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function adminFetch', 'editor.js should have adminFetch function');
+    });
+
+    it('editor.js should have checkAuth function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function checkAuth', 'editor.js should have checkAuth function');
+    });
+
+    it('editor.js should have doLogin function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function doLogin', 'editor.js should have doLogin function');
+    });
+
+    it('editor.js should have loadConfig function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'function loadConfig', 'editor.js should have loadConfig function');
+    });
+
+    it('editor.js should NOT have getAdminToken function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.notInclude(content, 'function getAdminToken', 'editor.js should not have getAdminToken function');
+        assert.notInclude(content, '/api/admin-api-token', 'editor.js should not call admin-api-token endpoint');
     });
 });
 
