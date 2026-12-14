@@ -1819,6 +1819,20 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'fill');
         });
 
+        it('should remove fill with local URL followed by bare url(', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url(#g1) url(\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with local URL followed by unterminated external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url(#g1) url(https://evil.example/a.svg\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
         // --- Additional negative: multiple URLs ---
 
         it('should remove fill with multiple local URLs followed by external URL', function () {
