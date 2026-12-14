@@ -153,22 +153,173 @@ describe('Admin jsonConfig', function () {
 
 describe('Main module syntax', function () {
     const mainPath = path.join(__dirname, '..', '..', 'main.js');
+    const mainContent = fs.readFileSync(mainPath, 'utf8');
 
     it('should exist', function () {
         assert.isTrue(fs.existsSync(mainPath));
     });
 
     it('should have valid JavaScript syntax', function () {
-        const content = fs.readFileSync(mainPath, 'utf8');
         assert.doesNotThrow(() => {
-            new Function(content);
+            new Function(mainContent);
         }, 'main.js has syntax errors');
     });
 
     it('should export adapter class', function () {
-        const content = fs.readFileSync(mainPath, 'utf8');
-        assert.include(content, 'class FloorplanVisualizer');
-        assert.include(content, 'extends utils.Adapter');
-        assert.include(content, 'module.exports');
+        assert.include(mainContent, 'class FloorplanVisualizer');
+        assert.include(mainContent, 'extends utils.Adapter');
+        assert.include(mainContent, 'module.exports');
+    });
+
+    it('should have version matching package.json (16.0.0)', function () {
+        assert.include(mainContent, '@version 16.0.0', 'main.js version comment should match package.json version');
+    });
+
+    it('should have initAdminApiToken function', function () {
+        assert.include(mainContent, 'initAdminApiToken', 'main.js should have initAdminApiToken function');
+    });
+
+    it('should have initSessionSecret function', function () {
+        assert.include(mainContent, 'initSessionSecret', 'main.js should have initSessionSecret function');
+    });
+
+    it('should have buildPublicPresentationConfig function', function () {
+        assert.include(mainContent, 'buildPublicPresentationConfig', 'main.js should have buildPublicPresentationConfig function');
+    });
+
+    it('should have buildPresentationApp function', function () {
+        assert.include(mainContent, 'buildPresentationApp', 'main.js should have buildPresentationApp function');
+    });
+
+    it('should have admin-api-token endpoint', function () {
+        assert.include(mainContent, '/api/admin-api-token', 'main.js should have admin-api-token endpoint');
+    });
+
+    it('should have presentation config GET endpoint', function () {
+        assert.include(mainContent, '/api/config', 'main.js should have presentation config GET endpoint');
+    });
+
+    it('should have requireAdminAuth middleware', function () {
+        assert.include(mainContent, 'requireAdminAuth', 'main.js should have requireAdminAuth middleware');
+    });
+
+    it('should have requirePresentationAuth middleware', function () {
+        assert.include(mainContent, 'requirePresentationAuth', 'main.js should have requirePresentationAuth middleware');
+    });
+
+    it('should have adminApiToken in protectedNative', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.include(ioPackage.protectedNative, 'adminApiToken', 'adminApiToken should be in protectedNative');
+    });
+
+    it('should have sessionSecret in protectedNative', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.include(ioPackage.protectedNative, 'sessionSecret', 'sessionSecret should be in protectedNative');
+    });
+
+    it('should have adminApiToken in encryptedNative', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.include(ioPackage.encryptedNative, 'adminApiToken', 'adminApiToken should be in encryptedNative');
+    });
+
+    it('should have sessionSecret in encryptedNative', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.include(ioPackage.encryptedNative, 'sessionSecret', 'sessionSecret should be in encryptedNative');
+    });
+});
+
+describe('Editor HTML version consistency', function () {
+    const editorPath = path.join(__dirname, '..', '..', 'www', 'editor.html');
+    const pkg = require('../../package.json');
+
+    it('should exist', function () {
+        assert.isTrue(fs.existsSync(editorPath));
+    });
+
+    it('should display correct version matching package.json', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, `v${pkg.version}`, 'editor.html should display package.json version');
+    });
+
+    it('should load editor.js script', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'editor.js', 'editor.html should load editor.js');
+    });
+
+    it('should have login modal', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'loginModal', 'editor.html should have login modal');
+    });
+
+    it('should have admin token input field', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'loginToken', 'editor.html should have login token input');
+    });
+
+    it('should have administrative token label', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'Административный токен', 'editor.html should have administrative token label');
+    });
+});
+
+describe('Presentation HTML', function () {
+    const indexPath = path.join(__dirname, '..', '..', 'www', 'index.html');
+
+    it('should exist', function () {
+        assert.isTrue(fs.existsSync(indexPath));
+    });
+
+    it('should load config from /api/config', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, '/api/config', 'presentation index.html should load config from /api/config');
+    });
+
+    it('should have planImageMissing function', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, 'planImageMissing', 'presentation index.html should have planImageMissing function');
+    });
+
+    it('should have findFloorByParam function', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, 'findFloorByParam', 'presentation index.html should have findFloorByParam function');
+    });
+
+    it('should read floor parameter from URL', function () {
+        const content = fs.readFileSync(indexPath, 'utf8');
+        assert.include(content, 'urlParams.get(\'floor\')', 'presentation index.html should read floor parameter from URL');
+    });
+});
+
+describe('Auth token behavior', function () {
+    const mainPath = path.join(__dirname, '..', '..', 'main.js');
+    const mainContent = fs.readFileSync(mainPath, 'utf8');
+
+    it('should generate token using crypto.randomBytes', function () {
+        assert.include(mainContent, 'crypto.randomBytes(32).toString(\'hex\')', 'main.js should generate token using crypto.randomBytes');
+    });
+
+    it('should save token to native config via setForeignObjectAsync', function () {
+        assert.include(mainContent, 'setForeignObjectAsync', 'main.js should save token via setForeignObjectAsync');
+    });
+
+    it('should check existing token before generating new one', function () {
+        assert.include(mainContent, 'adminApiToken && typeof this.config.adminApiToken', 'main.js should check existing token before generating');
+    });
+
+    it('should use existing token on restart', function () {
+        assert.include(mainContent, 'this.adminApiToken = this.config.adminApiToken', 'main.js should use existing token from config');
+    });
+});
+
+describe('Session secret behavior', function () {
+    const mainPath = path.join(__dirname, '..', '..', 'main.js');
+    const mainContent = fs.readFileSync(mainPath, 'utf8');
+
+    it('should generate session secret using crypto.randomBytes', function () {
+        assert.include(mainContent, 'crypto.randomBytes(32).toString(\'hex\')', 'main.js should generate session secret using crypto.randomBytes');
+    });
+
+    it('should check existing session secret before generating new one', function () {
+        assert.include(mainContent, 'sessionSecret && typeof this.config.sessionSecret', 'main.js should check existing session secret before generating');
     });
 });

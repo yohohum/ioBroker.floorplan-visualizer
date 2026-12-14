@@ -155,8 +155,8 @@ if(JSON.stringify(od.nameFont)!==JSON.stringify(nd.nameFont))return false;
 return true;
 }
 document.addEventListener('DOMContentLoaded',function(){loadConfig();setInterval(pollStates,2000);setInterval(pollConfig,1000);setInterval(checkLocks,1000);window.addEventListener('resize',applyLayout);});
-function planImageMissing(){document.getElementById('planContainer').innerHTML='<div class="loading">План не найден.</div>';}
-function loadConfig(){fetch('/api/config?v='+Date.now()).then(function(r){return r.json();}).then(function(d){config=d;lastConfigJson=JSON.stringify(d);renderStructure();}).catch(function(){});}
+function planImageMissing(){document.getElementById('planContainer').innerHTML='<div class="loading">План не найден. Изображение не загружено.</div>';}
+function loadConfig(){fetch('/api/config?v='+Date.now()).then(function(r){return r.json();}).then(function(d){config=d;lastConfigJson=JSON.stringify(d);renderStructure();}).catch(function(){document.getElementById('planContainer').innerHTML='<div class="loading">Не удалось загрузить конфигурацию презентации.</div>';});
 function pollConfig(){fetch('/api/config?v='+Date.now()).then(function(r){return r.json();}).then(function(d){
 var s=JSON.stringify(d);
 if(s!==lastConfigJson){
@@ -285,31 +285,35 @@ for(var i=0;i<config.floors.length;i++)if(config.floors[i].id===currentFloorId)r
 return null;
 }
 function renderStructure(){
-if(!config||!config.floors||!config.floors.length){
-document.getElementById('planContainer').innerHTML='<div class="loading">План не настроен.</div>';
-return;
-}
-if(!currentFloorId){
-var f=findFloorByParam(requestedFloorId);
-currentFloorId=f?f.id:config.floors[0].id;
-}
-renderPlan(getFloor());
+    if(!config||!config.floors||!config.floors.length){
+        document.getElementById('planContainer').innerHTML='<div class="loading">План не настроен. Добавьте этажи в редакторе.</div>';
+        return;
+    }
+    if(!currentFloorId){
+        var f=findFloorByParam(requestedFloorId);
+        currentFloorId=f?f.id:config.floors[0].id;
+    }
+    renderPlan(getFloor());
 }
 function renderPlan(f){
-var c=document.getElementById('planContainer');
-var safeScreenBg=safeColor(screenBg(),'#14161a');
-c.style.background=safeScreenBg;
-if(!f||!f.image){
-c.innerHTML='<div class="loading">Нет изображения</div>';
-return;
-}
-var radius=backdropRadius()+'px';
-var imgUrl=safeUrl(f.image);
-var safePlanBg=safeColor(planBg(),'#2a2f36');
-c.innerHTML='<div class="plan-inner" id="planInner" style="background:'+safePlanBg+';border-radius:'+radius+'"><div class="bar" id="floorBar"></div><div class="bar" id="layerBar"></div><div class="plan-content" id="planContent"><img src="'+imgUrl+'" class="plan-image" onerror="planImageMissing()" onload="applyLayout()"></div></div>';
-buildBars(f);
-renderDevices(f);
-applyLayout();
+    var c=document.getElementById('planContainer');
+    var safeScreenBg=safeColor(screenBg(),'#14161a');
+    c.style.background=safeScreenBg;
+    if(!f||!f.image){
+        c.innerHTML='<div class="loading">Нет изображения для этажа. Загрузите план в редакторе.</div>';
+        return;
+    }
+    var imgUrl=safeUrl(f.image);
+    if(!imgUrl){
+        c.innerHTML='<div class="loading">Неверный URL изображения плана.</div>';
+        return;
+    }
+    var radius=backdropRadius()+'px';
+    var safePlanBg=safeColor(planBg(),'#2a2f36');
+    c.innerHTML='<div class="plan-inner" id="planInner" style="background:'+safePlanBg+';border-radius:'+radius+'"><div class="bar" id="floorBar"></div><div class="bar" id="layerBar"></div><div class="plan-content" id="planContent"><img src="'+imgUrl+'" class="plan-image" onerror="planImageMissing()" onload="applyLayout()"></div></div>';
+    buildBars(f);
+    renderDevices(f);
+    applyLayout();
 }
 function buildBars(f){
 var fb=document.getElementById('floorBar');

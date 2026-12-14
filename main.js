@@ -3,7 +3,7 @@
 /**
  * Floor Plan Visualizer - ioBroker Adapter
  * @module floorplan-visualizer
- * @version 15.3.0
+ * @version 16.0.0
  */
 
 const utils = require('@iobroker/adapter-core');
@@ -1946,6 +1946,27 @@ class FloorplanVisualizer extends utils.Adapter {
             } else {
                 res.status(401).json({ authenticated: false });
             }
+        });
+
+        // Admin API token retrieval (localhost only, pre-authentication)
+        // Allows the editor to obtain the auto-generated token on first start
+        app.get('/api/admin-api-token', (req, res) => {
+            const ip = req.ip || req.connection.remoteAddress || '';
+            const isLocalhost =
+                ip === '127.0.0.1' ||
+                ip === '::1' ||
+                ip === '::ffff:127.0.0.1' ||
+                ip === 'localhost';
+            if (!isLocalhost) {
+                return res.status(403).json({ error: 'Forbidden' });
+            }
+            if (req.session && req.session.authenticated) {
+                return res.status(403).json({ error: 'Forbidden' });
+            }
+            if (!self.adminApiToken) {
+                return res.status(404).json({ error: 'Token not available' });
+            }
+            res.json({ token: self.adminApiToken });
         });
 
         // Admin auth required for all other endpoints
