@@ -1819,6 +1819,80 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'fill');
         });
 
+        // --- Positive: CSS-escaped closing paren in local url() ---
+
+        it('should preserve local fragment reference with hex-escaped closing paren', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url\\28 #gradient1\\29\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill', 'url\\28 #gradient1\\29');
+        });
+
+        it('should preserve local fragment reference with hex-escaped closing paren and trailing space', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url\\28 #gradient1 \\29\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill', 'url\\28 #gradient1 \\29');
+        });
+
+        it('should preserve local fragment reference with single-char escaped closing paren', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url(#gradient1\\)\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill', 'url(#gradient1\\)');
+        });
+
+        it('should preserve local fragment reference with escaped opening and closing parens', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url\\28 #gradient1 \\29\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill', 'url\\28 #gradient1 \\29');
+        });
+
+        it('should preserve local fragment reference with quotes and escaped parens', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url\\28 "#gradient1"\\29\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrKept(result, 'fill');
+        });
+
+        // --- Negative: CSS-escaped closing paren with external URL ---
+
+        it('should remove fill with escaped closing paren and external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url(#https://evil.com\\)\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with hex-escaped closing paren and external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url(#https://evil.com\\29\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with escaped opening and closing parens around external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url\\28 https://evil.com/a.svg \\29\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with escaped opening paren, normal closing paren and external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url\\28 https://evil.com/a.svg)\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove fill with normal opening paren, escaped closing paren and external URL', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url( https://evil.com/a.svg \\29)\'></rect></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            assertAttrRemoved(result, 'fill');
+        });
+
         // --- Positive: CSS-comment-resistant local references ---
 
         it('should preserve local fragment reference with CSS comment in url', function () {
