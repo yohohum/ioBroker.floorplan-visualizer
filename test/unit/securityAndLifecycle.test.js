@@ -1706,6 +1706,12 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'fill');
         });
 
+        it('should remove fill with CSS-escaped url using space terminator after hex escape', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72 l(https://evil.example/a.svg)"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
         // --- Negative: unclosed quotes and brackets ---
 
         it('should remove fill with unclosed double quote', function () {
