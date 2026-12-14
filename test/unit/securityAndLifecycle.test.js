@@ -1570,6 +1570,12 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'fill');
         });
 
+        it('should preserve fill with CSS comment sequence inside quoted url', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill=\'url("#gradient/*literal*/")\'/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'url("#gradient/*literal*/")');
+        });
+
         it('should remove fill with unclosed CSS comment', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u/* unclosed rl(https://example.com/a.svg)"/></svg>';
             const result = sanitizeSvgContent(svg);
