@@ -32,6 +32,14 @@
           "label": "IP address",
           "default": "0.0.0.0",
           "description": "Network interface to bind (0.0.0.0 = all interfaces)"
+        },
+        {
+          "type": "text",
+          "name": "adminApiTokenValue",
+          "label": "Admin API Token (for editor login)",
+          "default": "",
+          "readOnly": true,
+          "description": "Admin API token for editor login. Copy this value and paste it into the editor login dialog. Generated automatically on first start."
         }
       ]
     }

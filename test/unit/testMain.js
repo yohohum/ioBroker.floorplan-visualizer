@@ -361,6 +361,21 @@ describe('Editor authorization behavior', function () {
     it('should check obj.from for admin adapter', function () {
         assert.include(mainContent, 'obj.from === \'system.adapter.admin.0\'', 'main.js should check obj.from for admin adapter');
     });
+
+    it('should not store adminApiTokenValue in native config (not exposed publicly)', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.notProperty(ioPackage.native, 'adminApiTokenValue', 'adminApiTokenValue should NOT be in native config');
+    });
+
+    it('should have adminApiToken in protectedNative', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.include(ioPackage.protectedNative, 'adminApiToken', 'adminApiToken should be in protectedNative');
+    });
+
+    it('should have adminApiToken in encryptedNative', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.include(ioPackage.encryptedNative, 'adminApiToken', 'adminApiToken should be in encryptedNative');
+    });
 });
 
 describe('Editor JavaScript syntax', function () {
