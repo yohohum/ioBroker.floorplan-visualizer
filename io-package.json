@@ -124,13 +124,12 @@
     "enabled": true,
     "extIcon": "https://raw.githubusercontent.com/yohohum/ioBroker.floorplan-visualizer/master/admin/icon.svg"
   },
-  "native": {
+"native": {
     "adminPort": 8083,
     "presentationPort": 8084,
     "bind": "0.0.0.0",
     "adminApiToken": "",
-    "sessionSecret": "",
-    "adminApiTokenValue": ""
+    "sessionSecret": ""
   },
   "protectedNative": [
     "adminApiToken",

@@ -48,7 +48,7 @@ function checkAuth(){return adminFetch('/api/session').then(function(d){return d
 // Login function
 function doLogin(token){return adminFetch('/api/login',{method:'POST',body:JSON.stringify({token:token})}).then(function(d){return d.success;}).catch(function(){return false;});}
 
-// Show login modal
+// Show login modal (empty - user enters token from ioBroker admin UI)
 function showLoginModal(){$('loginModal').classList.add('active');}
 
 // Hide login modal

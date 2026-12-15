@@ -150,43 +150,6 @@ describe('Admin jsonConfig', function () {
         assert.isAbove(config.items.length, 0);
     });
 
-    it('should have adminApiTokenValue field in admin UI config', function () {
-        const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-        // Find the adminApiTokenValue field in the nested items structure
-        let found = false;
-        function findField(items) {
-            for (const item of items) {
-                if (item.name === 'adminApiTokenValue') {
-                    found = true;
-                    break;
-                }
-                if (item.items) {
-                    findField(item.items);
-                }
-            }
-        }
-        findField(config.items);
-        assert.isTrue(found, 'adminApiTokenValue field should exist in admin/jsonConfig.json');
-    });
-
-    it('should have adminApiTokenValue field marked as readOnly', function () {
-        const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-        let found = false;
-        function findField(items) {
-            for (const item of items) {
-                if (item.name === 'adminApiTokenValue') {
-                    found = true;
-                    assert.equal(item.readOnly, true, 'adminApiTokenValue field should be readOnly');
-                    break;
-                }
-                if (item.items) {
-                    findField(item.items);
-                }
-            }
-        }
-        findField(config.items);
-        assert.isTrue(found, 'adminApiTokenValue field should exist in admin/jsonConfig.json');
-    });
 });
 
 describe('Main module syntax', function () {
@@ -259,21 +222,6 @@ describe('Main module syntax', function () {
     it('should have sessionSecret in encryptedNative', function () {
         const ioPackage = require('../../io-package.json');
         assert.include(ioPackage.encryptedNative, 'sessionSecret', 'sessionSecret should be in encryptedNative');
-    });
-
-    it('should have adminApiTokenValue in native config (not protected)', function () {
-        const ioPackage = require('../../io-package.json');
-        assert.property(ioPackage.native, 'adminApiTokenValue', 'adminApiTokenValue should be in native config');
-    });
-
-    it('should NOT have adminApiTokenValue in protectedNative', function () {
-        const ioPackage = require('../../io-package.json');
-        assert.notInclude(ioPackage.protectedNative, 'adminApiTokenValue', 'adminApiTokenValue should NOT be in protectedNative');
-    });
-
-    it('should NOT have adminApiTokenValue in encryptedNative', function () {
-        const ioPackage = require('../../io-package.json');
-        assert.notInclude(ioPackage.encryptedNative, 'adminApiTokenValue', 'adminApiTokenValue should NOT be in encryptedNative');
     });
 });
 
@@ -402,16 +350,16 @@ describe('Editor authorization behavior', function () {
         assert.notInclude(mainContent, 'res.json({ token: self.adminApiToken })', 'main.js should not return token via HTTP response');
     });
 
-    it('should populate adminApiTokenValue when generating new token', function () {
-        assert.include(mainContent, 'adminApiTokenValue: this.adminApiToken', 'main.js should populate adminApiTokenValue when generating token');
+    it('should have message handler for getAdminToken command', function () {
+        assert.include(mainContent, 'obj.command === \'getAdminToken\'', 'main.js should handle getAdminToken command');
     });
 
-    it('should populate adminApiTokenValue when loading existing token', function () {
-        assert.include(mainContent, 'this.config.adminApiTokenValue = this.adminApiToken', 'main.js should populate adminApiTokenValue when loading token');
+    it('should provide token via obj.callback', function () {
+        assert.include(mainContent, 'obj.callback(this.adminApiToken)', 'main.js should provide token via obj.callback');
     });
 
-    it('should populate adminApiTokenValue when loading token from config state', function () {
-        assert.include(mainContent, 'this.config.adminApiTokenValue = this.adminApiToken;', 'main.js should populate adminApiTokenValue when loading token from config state');
+    it('should check obj.from for admin adapter', function () {
+        assert.include(mainContent, 'obj.from === \'system.adapter.admin.0\'', 'main.js should check obj.from for admin adapter');
     });
 });
 
