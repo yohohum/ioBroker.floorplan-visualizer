@@ -403,6 +403,24 @@ describe('Editor authorization behavior', function () {
         const ioPackage = require('../../io-package.json');
         assert.isTrue(ioPackage.common.messagebox, 'common.messagebox should be true for sendTo/textSendTo support');
     });
+
+    it('main.js /api/login should validate token against adminApiToken', function () {
+        assert.include(mainContent, 'token === this.adminApiToken', 'main.js /api/login should validate token against adminApiToken');
+    });
+
+    it('main.js /api/login should return 401 for invalid token without exposing token', function () {
+        assert.include(mainContent, 'res.status(401).json({ error: \'Invalid token\' })', 'main.js /api/login should return 401 with generic error for invalid token');
+        assert.notInclude(mainContent, 'res.json({ token:', 'main.js should not expose token in HTTP response');
+    });
+
+    it('main.js /api/login should return success for valid token', function () {
+        assert.include(mainContent, 'res.json({ success: true })', 'main.js /api/login should return success for valid token');
+    });
+
+    it('main.js should not log token value', function () {
+        assert.notInclude(mainContent, 'console.log(token)', 'main.js should not log token');
+        assert.notInclude(mainContent, 'this.log.info(token)', 'main.js should not log token via log.info');
+    });
 });
 
 describe('getAdminToken message handler (behavioral)', function () {
@@ -638,6 +656,41 @@ describe('Editor JavaScript syntax', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
         assert.notInclude(content, 'function getAdminToken', 'editor.js should not have getAdminToken function');
         assert.notInclude(content, '/api/admin-api-token', 'editor.js should not call admin-api-token endpoint');
+    });
+
+    it('editor.js doLogin should POST token to /api/login', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, '/api/login', 'editor.js should call /api/login endpoint');
+        assert.include(content, 'method:\'POST\'', 'editor.js doLogin should use POST method');
+        assert.include(content, 'body:JSON.stringify({token:token})', 'editor.js doLogin should send token in request body');
+    });
+
+    it('editor.js adminFetch should send credentials include', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'options.credentials=\'include\'', 'editor.js adminFetch should include credentials');
+    });
+
+    it('editor.js handleLogin should hide modal and load config on success', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'hideLoginModal();', 'editor.js handleLogin should hide modal on success');
+        assert.include(content, 'loadConfig();', 'editor.js handleLogin should load config on success');
+    });
+
+    it('editor.js handleLogin should show error on failure', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'showDebug(\'Неверный токен\')', 'editor.js handleLogin should show error on failed login');
+    });
+
+    it('editor.js handleLogin should reject empty token', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, 'if(!token){showDebug(\'Введите токен\');return;}', 'editor.js handleLogin should reject empty token');
+    });
+
+    it('editor.js should not expose token in error messages', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.notInclude(content, 'showDebug(token', 'editor.js should not include token in debug messages');
+        assert.notInclude(content, 'console.log(token', 'editor.js should not log token');
+        assert.notInclude(content, '?token=', 'editor.js should not put token in URL');
     });
 });
 
