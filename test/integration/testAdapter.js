@@ -1200,6 +1200,52 @@ tests.integration(adapterDir, {
                 // (log output checking would require capturing logger output)
             });
 
+            // === Admin API Token Message Exchange Tests ===
+            describe('getAdminToken message handler', function () {
+                it('should not return token to non-admin sender (security)', async function () {
+                    this.timeout(10000);
+                    // harness.sendTo always sends from system.adapter.test.0, which is not admin.*
+                    // The message handler should ignore it and not call the callback
+                    return new Promise((resolve) => {
+                        const timeout = setTimeout(() => {
+                            // No callback received - this is the expected secure behavior
+                            resolve();
+                        }, 3000);
+
+                        harness.sendTo('floorplan-visualizer.0', 'getAdminToken', {}, (_response) => {
+                            // If callback IS called, that's a security issue
+                            clearTimeout(timeout);
+                            assert.fail('getAdminToken should not respond to non-admin sender');
+                        });
+                    });
+                });
+
+                it('should not throw when getAdminToken message has no callback', async function () {
+                    this.timeout(10000);
+                    // harness.sendTo sends from system.adapter.test.0 (non-admin)
+                    // The handler should skip it without calling callback (no callback provided anyway)
+                    // No exception should be thrown
+                    harness.sendTo('floorplan-visualizer.0', 'getAdminToken', {});
+
+                    // Wait briefly to ensure no async error is thrown
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                });
+
+                it('should not return token to sender without admin prefix (security)', async function () {
+                    this.timeout(10000);
+                    return new Promise((resolve) => {
+                        const timeout = setTimeout(() => {
+                            resolve();
+                        }, 3000);
+
+                        harness.sendTo('floorplan-visualizer.0', 'getAdminToken', {}, (_response) => {
+                            clearTimeout(timeout);
+                            assert.fail('getAdminToken should not respond to non-admin sender');
+                        });
+                    });
+                });
+            });
+
             // === PNG/JPEG Validation Regression Tests ===
             const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 

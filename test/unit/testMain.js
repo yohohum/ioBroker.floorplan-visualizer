@@ -380,6 +380,24 @@ describe('Editor authorization behavior', function () {
         const ioPackage = require('../../io-package.json');
         assert.include(ioPackage.encryptedNative, 'adminApiToken', 'adminApiToken should be in encryptedNative');
     });
+
+    it('should have adminApiToken as textSendTo in jsonConfig', function () {
+        const jsonConfig = require('../../admin/jsonConfig.json');
+        const generalPanel = jsonConfig.items.find(i => i.title === 'General');
+        assert.isObject(generalPanel, 'General panel should exist');
+        const tokenField = generalPanel.items.find(i => i.name === 'adminApiToken');
+        assert.isObject(tokenField, 'adminApiToken field should exist');
+        assert.equal(tokenField.type, 'textSendTo', 'adminApiToken should use textSendTo type');
+        assert.equal(tokenField.command, 'getAdminToken', 'adminApiToken should use getAdminToken command');
+        assert.isTrue(tokenField.readOnly, 'adminApiToken should be readOnly');
+    });
+
+    it('should not have default value for adminApiToken in jsonConfig (fetched dynamically)', function () {
+        const jsonConfig = require('../../admin/jsonConfig.json');
+        const generalPanel = jsonConfig.items.find(i => i.title === 'General');
+        const tokenField = generalPanel.items.find(i => i.name === 'adminApiToken');
+        assert.notProperty(tokenField, 'default', 'adminApiToken should not have a default value (fetched via textSendTo)');
+    });
 });
 
 describe('Editor JavaScript syntax', function () {

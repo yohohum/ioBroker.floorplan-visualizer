@@ -34,12 +34,12 @@
           "description": "Network interface to bind (0.0.0.0 = all interfaces)"
         },
         {
-          "type": "text",
+          "type": "textSendTo",
           "name": "adminApiToken",
           "label": "Admin API Token (for editor login)",
-          "default": "",
+          "command": "getAdminToken",
           "readOnly": true,
-          "description": "Admin API token for editor login. Copy this value and paste it into the editor login dialog. Generated automatically on first start."
+          "description": "Admin API token for editor login. Obtained automatically from the adapter via Admin UI. Copy this value and paste it into the editor login dialog."
         }
       ]
     }
