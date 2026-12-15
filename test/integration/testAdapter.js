@@ -1246,6 +1246,76 @@ tests.integration(adapterDir, {
                 });
             });
 
+            // === /api/login HTTP Integration Tests ===
+            describe('/api/login endpoint', function () {
+                let sessionCookie;
+
+                it('should authenticate with valid token and establish session', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    const response = await axios.post(
+                        'http://127.0.0.1:8083/api/login',
+                        { token: TEST_ADMIN_TOKEN },
+                        { timeout: 5000, withCredentials: true }
+                    );
+
+                    assert.equal(response.status, 200, 'Should return HTTP 200');
+                    assert.equal(response.data.success, true, 'Should return success true');
+                    assert.notInclude(JSON.stringify(response.data), TEST_ADMIN_TOKEN, 'Should not expose token in response body');
+
+                    // Capture Set-Cookie header
+                    const setCookie = response.headers['set-cookie'];
+                    assert.isArray(setCookie, 'Should set session cookie');
+                    sessionCookie = setCookie[0].split(';')[0];
+
+                    // Verify session with the cookie
+                    const sessionResponse = await axios.get(
+                        'http://127.0.0.1:8083/api/session',
+                        { timeout: 5000, withCredentials: true, headers: { Cookie: sessionCookie } }
+                    );
+
+                    assert.equal(sessionResponse.status, 200, 'Session check should return 200');
+                    assert.equal(sessionResponse.data.authenticated, true, 'Session should be authenticated');
+                });
+
+                it('should reject invalid token with 401', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    try {
+                        await axios.post(
+                            'http://127.0.0.1:8083/api/login',
+                            { token: 'invalid-token-12345' },
+                            { timeout: 5000, withCredentials: true }
+                        );
+                        assert.fail('Should have thrown for invalid token');
+                    } catch (error) {
+                        assert.equal(error.response.status, 401, 'Should return HTTP 401');
+                        assert.include(error.response.data.error, 'Invalid token', 'Should return generic error message');
+                        assert.notInclude(error.response.data.error, TEST_ADMIN_TOKEN, 'Should not expose real token');
+                        assert.notProperty(error.response.data, 'token', 'Should not include token in error response');
+                    }
+                });
+
+                it('should reject empty token with 401', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    try {
+                        await axios.post(
+                            'http://127.0.0.1:8083/api/login',
+                            { token: '' },
+                            { timeout: 5000, withCredentials: true }
+                        );
+                        assert.fail('Should have thrown for empty token');
+                    } catch (error) {
+                        assert.equal(error.response.status, 401, 'Should return HTTP 401');
+                        assert.notInclude(error.response.data.error, TEST_ADMIN_TOKEN, 'Should not expose real token');
+                    }
+                });
+            });
+
             // === PNG/JPEG Validation Regression Tests ===
             const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 
