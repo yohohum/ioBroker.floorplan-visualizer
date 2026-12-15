@@ -351,7 +351,7 @@ describe('Editor authorization behavior', function () {
     });
 
     it('should have message handler for getAdminToken command', function () {
-        assert.include(mainContent, `obj.command === 'getAdminToken'`, 'main.js should handle getAdminToken command');
+        assert.include(mainContent, 'obj.command === \'getAdminToken\'', 'main.js should handle getAdminToken command');
     });
 
     it('should provide token via obj.callback', function () {
@@ -365,7 +365,6 @@ describe('Editor authorization behavior', function () {
     it('should check obj.callback exists before calling', function () {
         assert.include(mainContent, 'typeof obj.callback === \'function\'', 'main.js should check obj.callback exists before calling');
     });
-});
 
     it('should not store adminApiTokenValue in native config (not exposed publicly)', function () {
         const ioPackage = require('../../io-package.json');
