@@ -1621,6 +1621,7 @@ class FloorplanVisualizer extends utils.Adapter {
         // Check if token exists in native config
         if (this.config.adminApiToken && typeof this.config.adminApiToken === 'string' && this.config.adminApiToken.length >= 32) {
             this.adminApiToken = this.config.adminApiToken;
+            this.config.adminApiTokenValue = this.config.adminApiToken;
             this.log.debug('Using existing admin API token');
             return;
         }
@@ -1633,6 +1634,7 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (parsedConfig.adminApiToken && typeof parsedConfig.adminApiToken === 'string' && parsedConfig.adminApiToken.length >= 32) {
                     this.adminApiToken = parsedConfig.adminApiToken;
                     this.config.adminApiToken = this.adminApiToken;
+                    this.config.adminApiTokenValue = this.adminApiToken;
                     this.log.debug('Using admin API token from config state');
                     return;
                 }
@@ -1645,7 +1647,7 @@ class FloorplanVisualizer extends utils.Adapter {
         this.adminApiToken = crypto.randomBytes(32).toString('hex');
         // Update native config with the new token - preserve all existing object fields including type
         const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
-        const newConfig = { ...this.config, adminApiToken: this.adminApiToken };
+        const newConfig = { ...this.config, adminApiToken: this.adminApiToken, adminApiTokenValue: this.adminApiToken };
         if (adapterObj) {
             await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
                 ...adapterObj,
