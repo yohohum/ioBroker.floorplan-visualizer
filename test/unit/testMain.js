@@ -354,8 +354,8 @@ describe('Editor authorization behavior', function () {
         assert.include(mainContent, 'obj.command === \'getAdminToken\'', 'main.js should handle getAdminToken command');
     });
 
-    it('should provide token via obj.callback', function () {
-        assert.include(mainContent, 'obj.callback(this.adminApiToken)', 'main.js should provide token via obj.callback');
+    it('should provide token via sendTo(obj.callback)', function () {
+        assert.include(mainContent, 'this.sendTo(obj.from, obj.command, this.adminApiToken, obj.callback)', 'main.js should use sendTo to deliver token via obj.callback');
     });
 
     it('should check obj.from starts with admin adapter prefix', function () {
@@ -424,9 +424,16 @@ describe('getAdminToken message handler (behavioral)', function () {
                             this.adminApiToken = null;
                             this.namespace = 'floorplan-visualizer.0';
                             this.handlers = {};
+                            this.sendToCalls = [];
                             this.on = (event, handler) => {
                                 if (!this.handlers[event]) this.handlers[event] = [];
                                 this.handlers[event].push(handler);
+                            };
+                            this.sendTo = (target, command, message, callback) => {
+                                this.sendToCalls.push({ target, command, message, callback });
+                                if (typeof callback === 'function') {
+                                    callback(message);
+                                }
                             };
                             this.log = { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} };
                         }
@@ -450,86 +457,94 @@ describe('getAdminToken message handler (behavioral)', function () {
         const adapter = createAdapter({});
         adapter.adminApiToken = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
         const handlers = adapter.handlers.message || [];
-        return handlers[handlers.length - 1];
+        return { handler: handlers[handlers.length - 1], adapter };
     }
 
-    it('should return token string for admin.0 sender', function () {
-        const handler = getHandler();
-        let result = null;
+    const TEST_TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    it('should call sendTo with correct arguments for admin.0 sender', function () {
+        const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.admin.0',
-            callback: (val) => { result = val; }
+            callback: () => {}
         });
-        assert.isString(result, 'Handler should return a string');
-        assert.equal(result, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'Handler should return the adminApiToken');
+        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once');
+        assert.equal(adapter.sendToCalls[0].target, 'system.adapter.admin.0', 'sendTo target should be obj.from');
+        assert.equal(adapter.sendToCalls[0].command, 'getAdminToken', 'sendTo command should be obj.command');
+        assert.equal(adapter.sendToCalls[0].message, TEST_TOKEN, 'sendTo message should be adminApiToken');
+        assert.isFunction(adapter.sendToCalls[0].callback, 'sendTo callback should be obj.callback');
     });
 
-    it('should return token string for admin.1 sender (non-zero instance)', function () {
-        const handler = getHandler();
-        let result = null;
+    it('should call sendTo with correct arguments for admin.1 sender (non-zero instance)', function () {
+        const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.admin.1',
-            callback: (val) => { result = val; }
+            callback: () => {}
         });
-        assert.isString(result, 'Handler should return a string for admin.1');
-        assert.equal(result, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'Handler should return the adminApiToken from admin.1');
+        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once');
+        assert.equal(adapter.sendToCalls[0].target, 'system.adapter.admin.1', 'sendTo target should be obj.from');
+        assert.equal(adapter.sendToCalls[0].command, 'getAdminToken', 'sendTo command should be obj.command');
+        assert.equal(adapter.sendToCalls[0].message, TEST_TOKEN, 'sendTo message should be adminApiToken');
     });
 
-    it('should not call callback for non-admin sender', function () {
-        const handler = getHandler();
-        let called = false;
+    it('should not call sendTo for non-admin sender', function () {
+        const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.test.0',
-            callback: () => { called = true; }
+            callback: () => {}
         });
-        assert.isFalse(called, 'Handler should not call callback for non-admin sender');
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for non-admin sender');
     });
 
-    it('should not call callback for sender without admin prefix', function () {
-        const handler = getHandler();
-        let called = false;
+    it('should not call sendTo for sender without admin prefix', function () {
+        const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.adminx.0',
-            callback: () => { called = true; }
+            callback: () => {}
         });
-        assert.isFalse(called, 'Handler should not call callback for sender without admin. prefix');
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for sender without admin. prefix');
     });
 
     it('should not throw when callback is missing', function () {
-        const handler = getHandler();
+        const { handler, adapter } = getHandler();
         assert.doesNotThrow(() => {
             handler({
                 command: 'getAdminToken',
                 from: 'system.adapter.admin.0',
             });
         }, 'Handler should not throw when callback is missing');
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called when callback is missing');
     });
 
-    it('should not call callback when command is not getAdminToken', function () {
-        const handler = getHandler();
-        let called = false;
+    it('should not call sendTo when command is not getAdminToken', function () {
+        const { handler, adapter } = getHandler();
         handler({
             command: 'otherCommand',
             from: 'system.adapter.admin.0',
-            callback: () => { called = true; }
+            callback: () => {}
         });
-        assert.isFalse(called, 'Handler should not call callback for other commands');
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for other commands');
     });
 
-    it('should return token matching textSendTo contract (string)', function () {
-        const handler = getHandler();
-        let result = null;
+    it('sendTo should deliver token to callback matching textSendTo contract', function () {
+        const { handler, adapter } = getHandler();
+        let delivered = null;
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.admin.0',
-            callback: (val) => { result = val; }
+            callback: (val) => { delivered = val; }
         });
-        assert.isString(result, 'textSendTo expects a string response');
-        assert.match(result, /^[0-9a-f]{64}$/, 'Token should be a 64-character hex string');
+        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once');
+        assert.equal(adapter.sendToCalls[0].target, 'system.adapter.admin.0', 'sendTo target should match obj.from');
+        assert.equal(adapter.sendToCalls[0].command, 'getAdminToken', 'sendTo command should match obj.command');
+        assert.equal(adapter.sendToCalls[0].message, TEST_TOKEN, 'sendTo message should be adminApiToken');
+        assert.isFunction(adapter.sendToCalls[0].callback, 'sendTo callback should be obj.callback');
+        assert.isString(delivered, 'textSendTo expects a string response');
+        assert.match(delivered, /^[0-9a-f]{64}$/, 'Token should be a 64-character hex string');
     });
 });
 

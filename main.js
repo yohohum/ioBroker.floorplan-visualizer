@@ -127,7 +127,7 @@ class FloorplanVisualizer extends utils.Adapter {
             // Accept any admin instance number (admin.0, admin.1, etc.)
             if (obj.command === 'getAdminToken' && obj.from && obj.from.startsWith('system.adapter.admin.')) {
                 if (typeof obj.callback === 'function') {
-                    obj.callback(this.adminApiToken);
+                    this.sendTo(obj.from, obj.command, this.adminApiToken, obj.callback);
                 }
             }
         });
