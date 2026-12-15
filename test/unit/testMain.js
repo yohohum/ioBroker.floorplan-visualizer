@@ -398,6 +398,139 @@ describe('Editor authorization behavior', function () {
         const tokenField = generalPanel.items.find(i => i.name === 'adminApiToken');
         assert.notProperty(tokenField, 'default', 'adminApiToken should not have a default value (fetched via textSendTo)');
     });
+
+    it('should have common.messagebox set to true in io-package.json', function () {
+        const ioPackage = require('../../io-package.json');
+        assert.isTrue(ioPackage.common.messagebox, 'common.messagebox should be true for sendTo/textSendTo support');
+    });
+});
+
+describe('getAdminToken message handler (behavioral)', function () {
+    const Module = require('module');
+    const path = require('path');
+    let originalLoad;
+    let mainPath;
+
+    before(function () {
+        mainPath = path.join(__dirname, '..', '..', 'main.js');
+        originalLoad = Module._load;
+
+        Module._load = function (request, _parent, _isMain) {
+            if (request === '@iobroker/adapter-core') {
+                return {
+                    Adapter: class {
+                        constructor(options) {
+                            this.config = options || {};
+                            this.adminApiToken = null;
+                            this.namespace = 'floorplan-visualizer.0';
+                            this.handlers = {};
+                            this.on = (event, handler) => {
+                                if (!this.handlers[event]) this.handlers[event] = [];
+                                this.handlers[event].push(handler);
+                            };
+                            this.log = { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} };
+                        }
+                    }
+                };
+            }
+            return originalLoad.apply(this, arguments);
+        };
+
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    after(function () {
+        Module._load = originalLoad;
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    function getHandler() {
+        delete require.cache[require.resolve(mainPath)];
+        const createAdapter = require(mainPath);
+        const adapter = createAdapter({});
+        adapter.adminApiToken = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+        const handlers = adapter.handlers.message || [];
+        return handlers[handlers.length - 1];
+    }
+
+    it('should return token string for admin.0 sender', function () {
+        const handler = getHandler();
+        let result = null;
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.admin.0',
+            callback: (val) => { result = val; }
+        });
+        assert.isString(result, 'Handler should return a string');
+        assert.equal(result, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'Handler should return the adminApiToken');
+    });
+
+    it('should return token string for admin.1 sender (non-zero instance)', function () {
+        const handler = getHandler();
+        let result = null;
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.admin.1',
+            callback: (val) => { result = val; }
+        });
+        assert.isString(result, 'Handler should return a string for admin.1');
+        assert.equal(result, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'Handler should return the adminApiToken from admin.1');
+    });
+
+    it('should not call callback for non-admin sender', function () {
+        const handler = getHandler();
+        let called = false;
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.test.0',
+            callback: () => { called = true; }
+        });
+        assert.isFalse(called, 'Handler should not call callback for non-admin sender');
+    });
+
+    it('should not call callback for sender without admin prefix', function () {
+        const handler = getHandler();
+        let called = false;
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.adminx.0',
+            callback: () => { called = true; }
+        });
+        assert.isFalse(called, 'Handler should not call callback for sender without admin. prefix');
+    });
+
+    it('should not throw when callback is missing', function () {
+        const handler = getHandler();
+        assert.doesNotThrow(() => {
+            handler({
+                command: 'getAdminToken',
+                from: 'system.adapter.admin.0',
+            });
+        }, 'Handler should not throw when callback is missing');
+    });
+
+    it('should not call callback when command is not getAdminToken', function () {
+        const handler = getHandler();
+        let called = false;
+        handler({
+            command: 'otherCommand',
+            from: 'system.adapter.admin.0',
+            callback: () => { called = true; }
+        });
+        assert.isFalse(called, 'Handler should not call callback for other commands');
+    });
+
+    it('should return token matching textSendTo contract (string)', function () {
+        const handler = getHandler();
+        let result = null;
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.admin.0',
+            callback: (val) => { result = val; }
+        });
+        assert.isString(result, 'textSendTo expects a string response');
+        assert.match(result, /^[0-9a-f]{64}$/, 'Token should be a 64-character hex string');
+    });
 });
 
 describe('Editor JavaScript syntax', function () {
