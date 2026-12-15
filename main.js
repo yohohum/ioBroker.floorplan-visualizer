@@ -124,8 +124,11 @@ class FloorplanVisualizer extends utils.Adapter {
         this.on('stateChange', this.onStateChange.bind(this));
         this.on('message', (obj) => {
             // Only respond to getAdminToken requests from admin UI adapter
-            if (obj.command === 'getAdminToken' && obj.from === 'system.adapter.admin.0') {
-                obj.callback(this.adminApiToken);
+            // Accept any admin instance number (admin.0, admin.1, etc.)
+            if (obj.command === 'getAdminToken' && obj.from && obj.from.startsWith('system.adapter.admin.')) {
+                if (typeof obj.callback === 'function') {
+                    obj.callback(this.adminApiToken);
+                }
             }
         });
     }
