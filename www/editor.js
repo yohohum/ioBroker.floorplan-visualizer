@@ -40,18 +40,33 @@ function gv(id){return $(id).value;}
 function sv(id,v){$(id).value=v;}
 
 // Socket.IO connection to Web Adapter (ioBroker standard)
+// Uses /_socket/info.js which provides socketUrl, socketSession and other parameters
 let socket = null;
 let socketReady = false;
+let socketConnectResolve = null;
 const socketConnectPromise = new Promise((resolve) => {
-    window.socketConnectResolve = resolve;
+    socketConnectResolve = resolve;
 });
 
 function connectSocket() {
-    socket = io.connect();
+    // Load socket info from /_socket/info.js (provided by Web Adapter)
+    // socketUrl and socketSession are globally available after info.js loads
+    const socketUrl = window.socketUrl || window.location.origin;
+    const socketSession = window.socketSession || '';
+
+    socket = io.connect(socketUrl, {
+        transports: ['websocket', 'polling'],
+        query: 'r=' + Math.random()
+    });
+
     socket.on('connect', function() {
-        socket.emit('authenticate', function(err) {
-            socketReady = !err;
-            if (window.socketConnectResolve) window.socketConnectResolve();
+        // authenticate callback signature: (isOk, isSecure) - both booleans
+        socket.emit('authenticate', socketSession, function(isOk, isSecure) {
+            socketReady = !!isOk;
+            if (socketConnectResolve) {
+                socketConnectResolve();
+                socketConnectResolve = null;
+            }
         });
     });
     socket.on('disconnect', function() {
@@ -59,27 +74,29 @@ function connectSocket() {
         showDebug('Соединение с ioBroker потеряно');
     });
     socket.on('reconnect', function() {
-        socket.emit('authenticate', function(err) {
-            socketReady = !err;
+        socket.emit('authenticate', socketSession, function(isOk, isSecure) {
+            socketReady = !!isOk;
         });
+    });
+    socket.on('reconnect_error', function() {
+        socketReady = false;
     });
 }
 
-function socketCall(method, arg1, arg2, arg3) {
+function socketCall(method) {
     return new Promise(function(resolve, reject) {
         if (!socketReady) {
-            window.socketConnectPromise = socketConnectPromise;
+            // Wait for socket to be ready
+            return socketConnectPromise.then(function() {
+                return socketCall(method, ...Array.prototype.slice.call(arguments, 1));
+            }).then(resolve, reject);
         }
+        var args = Array.prototype.slice.call(arguments, 1);
         var callback = function(err, res) {
             if (err) reject(new Error(err || 'Socket error')); else resolve(res);
         };
-        if (arg3 !== undefined) {
-            socket.emit(method, arg1, arg2, callback);
-        } else if (arg2 !== undefined) {
-            socket.emit(method, arg1, callback);
-        } else {
-            socket.emit(method, callback);
-        }
+        args.push(callback);
+        socket.emit.apply(socket, [method].concat(args));
     });
 }
 
@@ -92,20 +109,16 @@ async function socketSetState(sid, val) {
     await socketCall('setState', sid, val);
 }
 
-async function socketGetObject(id) {
-    return await socketCall('getObject', id);
+async function socketReadFile64(adapter, fileName) {
+    return await socketCall('readFile64', adapter, fileName);
 }
 
-async function socketSetObject(id, obj) {
-    await socketCall('setObject', id, obj);
+async function socketWriteFile64(adapter, fileName, data) {
+    return await socketCall('writeFile64', adapter, fileName, data);
 }
 
-async function socketReadFile(fileName) {
-    return await socketCall('readFile', fileName);
-}
-
-async function socketWriteFile(fileName, data) {
-    return await socketCall('writeFile', fileName, data);
+async function socketReadDir(adapter, dirName) {
+    return await socketCall('readDir', adapter, dirName);
 }
 
 // Check if user is authenticated via Socket.IO
@@ -115,8 +128,8 @@ function checkAuth() {
             resolve(true);
         } else {
             socket.once('connect', function() {
-                socket.emit('authenticate', function(err) {
-                    socketReady = !err;
+                socket.emit('authenticate', socketSession, function(isOk, isSecure) {
+                    socketReady = !!isOk;
                     resolve(socketReady);
                 });
             });
@@ -164,8 +177,8 @@ function fillWeight(el,cur){cur=String(cur||'400');if(cur==='normal')cur='400';i
 function barDefaults(){return{height:40,width:120,gap:8,radius:100,orient:'h',position:'top',align:'center',textAlign:'left',icon:null,iconPos:'left',active:{bg:'#0cbaba',border:'#0cbaba',font:{family:'Roboto',weight:'500',size:'14px',color:'#ffffff'}},inactive:{bg:'#2a2f36',border:'#3a4048',font:{family:'Roboto',weight:'500',size:'14px',color:'#e8eaed'}}};}
 document.addEventListener('DOMContentLoaded',function(){initAutoAuth();});
 function loadConfig(){
-    socketGetObject('floorplan-visualizer.0.config').then(function(obj){
-        config = obj && obj.val ? JSON.parse(obj.val) : {floors:[]};
+    socketCall('getState', 'floorplan-visualizer.0.config').then(function(state){
+        config = state && state.val ? JSON.parse(state.val) : {floors:[]};
         ensureConfig();
         applyScreenBg();
         if(!currentFloorId && config.floors[0]) currentFloorId = config.floors[0].id;
@@ -177,17 +190,12 @@ function loadConfig(){
     });
 }
 function saveConfig(cb){
-    socketSetObject('floorplan-visualizer.0.config', {
-        type: 'state',
-        common: { name: 'Floorplan Configuration', type: 'json', role: 'config', read: true, write: true },
-        native: {}
-    }).then(function(){
-        return socketSetState('config', { val: JSON.stringify(config), ack: true });
-    }).then(function(){
+    socketCall('setState', 'floorplan-visualizer.0.config', { val: JSON.stringify(config), ack: true }).then(function(){
         if(cb) cb();
     }).catch(function(e){
         showDebug('Ошибка сохранения: ' + e.message);
     });
+}
 }
 // === ОСНОВНОЙ ФОН ЭКРАНА И РАДИУС ПОДЛОЖКИ ===
 function screenBg(){return(config&&config.screenBg)||'#f7f9fc';}
@@ -416,7 +424,7 @@ function applyPickerIcon(){if(!iconTarget)return;if(iconTarget.type==='floor'){c
 function clearPickerIcon(){pickerIcon=null;updatePickerPreview();applyPickerIcon();}
 function renderPickerMfd(icons){var s=gv('pickerMfdSearch').toLowerCase().trim();var f=icons.filter(function(n){return!s||n.indexOf(s)!==-1;});var p=$('pickerMfdPalette');if(!p)return;if(!f.length){p.innerHTML='<div class="tl">Нет</div>';return;}var h='';f.forEach(function(n){var sn=safeMfdName(n);if(!sn)return;var u=mfdBaseUrl+sn+'.png'+CACHE_BUSTER;var sel=pickerIcon&&pickerIcon.kind==='mfd'&&pickerIcon.value===sn?' style="background:var(--pc);border-color:var(--p)"':'';h+='<div class="io"'+sel+' onclick="pickPickerMfd(\''+jsHtmlSafe(sn)+'\')"><div class="ipv"><span class="im" style="width:32px;height:32px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span></div><div class="in">'+esc(n)+'</div></div>';});p.innerHTML=h;}
 function filterPickerMfd(){if(allMfdIcons)renderPickerMfd(allMfdIcons);}
-$('pickerFileInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){socketWriteFile('picker_'+Date.now()+'.png',e.target.result).then(function(d){if(d.success){pickerIcon={kind:'url',value:'/floorplan-visualizer/picker_'+Date.now()+'.png'};updatePickerPreview();applyPickerIcon();}});};r.readAsDataURL(f);this.value='';});
+$('pickerFileInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer','picker_'+Date.now()+'.png',base64).then(function(){pickerIcon={kind:'url',value:'/floorplan-visualizer/picker_'+Date.now()+'.png'};updatePickerPreview();applyPickerIcon();}});};r.readAsDataURL(f);this.value='';});
 function floorBarSettings(){var s=config.floorBar||barDefaults();if(!s.textAlign)s.textAlign='left';return s;}
 function layerBarSettings(){var s=config.layerBar||barDefaults();if(!s.textAlign)s.textAlign='left';return s;}
 function renderFloorTabs(){
@@ -468,14 +476,13 @@ if(editingFloorIdx==null)return;
 var reader=new FileReader();
 reader.onload=function(e){
 var fileName='floor_'+editingFloorIdx+'_'+Date.now()+'.png';
-socketWriteFile(fileName,e.target.result).then(function(d){
-if(d.success){
+var base64=e.target.result.split(',')[1];
+socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){
 config.floors[editingFloorIdx].image='/floorplan-visualizer/'+fileName;
 var img=$('floorEditPreview');
 img.src='/floorplan-visualizer/'+fileName+CACHE_BUSTER;
 img.style.display='block';
 lastRenderedFloorId=null;
-}
 });
 };
 reader.readAsDataURL(file);
@@ -563,7 +570,7 @@ updateAlignPanel();
 function addLayer(fIdx){var n=prompt('Название слоя:','Новый слой');if(!n)return;var f=config.floors[fIdx];if(!f.layers)f.layers=[];var nl={id:'layer_'+Date.now(),name:n,devices:[]};f.layers.push(nl);currentLayerId=nl.id;saveConfig(renderFloorWorkspace);}
 function renameLayer(fIdx,lIdx){var f=config.floors[fIdx];var l=f.layers[lIdx];var n=prompt('Новое название слоя:',l.name);if(n&&n.trim()){l.name=n.trim();saveConfig(renderFloorWorkspace);}}
 function removeLayer(fIdx,lId,e){if(e)e.stopPropagation();if(!confirm('Удалить слой?'))return;var f=config.floors[fIdx];var i=f.layers.findIndex(function(l){return l.id===lId;});if(i>=0)f.layers.splice(i,1);if(currentLayerId===lId)currentLayerId=null;saveConfig(renderFloorWorkspace);}
-function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';socketWriteFile(fileName,e.target.result).then(function(d){if(d.success){config.floors[fIdx].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);}});};r.readAsDataURL(f);}
+function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){config.floors[fIdx].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);}});};r.readAsDataURL(f);}
 function openSettingsModal(){sv('screenBg',config.screenBg||'#f7f9fc');sv('planBg',config.planBg||'#2a2f36');sv('backdropRadius',config.backdropRadius!=null?config.backdropRadius:16);sv('scaleMode',config.scaleMode||'height');fillBarFields();$('settingsModal').classList.add('active');$('settingsModal').querySelector('.modal').scrollTop=0;}
 function closeSettingsModal(){$('settingsModal').classList.remove('active');}
 function getBar(t){return(t==='floor'?config.floorBar:config.layerBar)||barDefaults();}
@@ -811,12 +818,12 @@ function openMfdForSlot(k){slotTarget=k;openMfdPalette();}
 function openDiskForSlot(k){slotTarget=k;$('diskIconInput').click();}
 function openMfdPalette(){CACHE_BUSTER='?v='+Date.now();$('mfdModal').classList.add('active');sv('mfdSearch','');if(!allMfdIcons)loadMfdIcons();else renderMfdPalette(allMfdIcons);}
 function closeMfdModal(){$('mfdModal').classList.remove('active');}
-function loadMfdIcons(){socketCall('readDir','icons-mfd-png/').then(function(d){allMfdIcons=(d&&d.files||[]).filter(function(f){return f.endsWith('.png');}).map(function(f){return f.replace('.png','');});mfdBaseUrl='/icons-mfd-png/';renderMfdPalette(allMfdIcons);}).catch(function(){allMfdIcons=[];mfdBaseUrl='/icons-mfd-png/';renderMfdPalette([]);});}
+function loadMfdIcons(){socketCall('readDir','floorplan-visualizer','icons-mfd-png/').then(function(d){allMfdIcons=(d&&d.files||[]).filter(function(f){return f.endsWith('.png');}).map(function(f){return f.replace('.png','');});mfdBaseUrl='/icons-mfd-png/';renderMfdPalette(allMfdIcons);}).catch(function(){allMfdIcons=[];mfdBaseUrl='/icons-mfd-png/';renderMfdPalette([]);});}
 function renderMfdPalette(icons){var s=gv('mfdSearch').toLowerCase().trim();var f=icons.filter(function(n){return!s||n.indexOf(s)!==-1;});var p=$('mfdPalette');if(!f.length){p.innerHTML='<div class="tl">Нет</div>';return;}var h='';f.forEach(function(n){var sn=safeMfdName(n);if(!sn)return;var u=mfdBaseUrl+sn+'.png'+CACHE_BUSTER;h+='<div class="io" onclick="selectMfd(\''+jsHtmlSafe(sn)+'\')"><div class="ipv"><span class="im" style="width:32px;height:32px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span></div><div class="in">'+esc(n)+'</div></div>';});p.innerHTML=h;}
 function filterMfdPalette(){if(allMfdIcons)renderMfdPalette(allMfdIcons);}
 function selectMfd(n){if(slotTarget==='__bar'){barIcon={kind:'mfd',value:n};updateBarIconPreview();closeMfdModal();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'mfd',value:n};buildIconUI();closeMfdModal();}}
-$('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='icon_'+Date.now()+'.png';socketWriteFile(fileName,e.target.result).then(function(d){if(d.success){var iconUrl='/floorplan-visualizer/'+fileName;if(slotTarget==='__bar'){barIcon={kind:'url',value:iconUrl};updateBarIconPreview();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'url',value:iconUrl};buildIconUI();}}});};r.readAsDataURL(f);this.value='';});
-$('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='baricon_'+Date.now()+'.png';socketWriteFile(fileName,e.target.result).then(function(d){if(d.success){barIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updateBarIconPreview();}});};r.readAsDataURL(f);this.value='';});
+$('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='icon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){var iconUrl='/floorplan-visualizer/'+fileName;if(slotTarget==='__bar'){barIcon={kind:'url',value:iconUrl};updateBarIconPreview();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'url',value:iconUrl};buildIconUI();}}});};r.readAsDataURL(f);this.value='';});
+$('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='baricon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){barIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updateBarIconPreview();}});};r.readAsDataURL(f);this.value='';});
 function buildIoBrokerTree(o){var r={children:{},leaf:null};o.forEach(function(obj){var p=obj.id.split('.');var n=r;for(var i=0;i<p.length;i++){var k=p[i];if(!n.children[k])n.children[k]={children:{},leaf:null};n=n.children[k];if(i===p.length-1)n.leaf=obj;}});return r;}
 function countLeaves(n){var c=n.leaf?1:0;for(var k in n.children)c+=countLeaves(n.children[k]);return c;}
 function nodeMeta(o){if(!o)return'';var a=[esc(o.room),esc(o.func)].filter(Boolean);return a.length?' ('+a.join(', ')+')':'';}

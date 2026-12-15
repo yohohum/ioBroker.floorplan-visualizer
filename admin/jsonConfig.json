@@ -8,16 +8,6 @@
       "items": [
         {
           "type": "number",
-          "name": "adminPort",
-          "label": "Editor port",
-          "default": 8083,
-          "min": 1024,
-          "max": 65535,
-          "step": 1,
-          "description": "Port for the visual editor web interface"
-        },
-        {
-          "type": "number",
           "name": "presentationPort",
           "label": "Presentation port",
           "default": 8084,

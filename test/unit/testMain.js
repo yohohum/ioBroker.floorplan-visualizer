@@ -261,9 +261,9 @@ describe('Editor JavaScript', function () {
         assert.include(content, 'getObject', 'editor.js should use getObject socket method');
     });
 
-    it('editor.js should use setObject socket method', function () {
+    it('editor.js should use writeFile64 socket method', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'setObject', 'editor.js should use setObject socket method');
+        assert.include(content, 'writeFile64', 'editor.js should use writeFile64 socket method');
     });
 
     it('editor.js should use getState socket method', function () {
