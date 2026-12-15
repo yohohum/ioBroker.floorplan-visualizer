@@ -45,17 +45,50 @@ function adminFetch(url,options){options=options||{};options.headers=options.hea
 // Check if user is authenticated
 function checkAuth(){return adminFetch('/api/session').then(function(d){return d.authenticated;}).catch(function(){return false;});}
 
-// Login function
-function doLogin(token){return adminFetch('/api/login',{method:'POST',body:JSON.stringify({token:token})}).then(function(d){return d.success;}).catch(function(){return false;});}
+// Initialize automatic authentication via ioBroker Admin trusted context
+function initAutoAuth(){
+    checkAuth().then(function(auth){
+        if(auth){
+            loadConfig();
+        } else {
+            // Check for one-time auth code in URL (set by Admin-initiated auth flow)
+            var params = new URLSearchParams(window.location.search);
+            var code = params.get('auth');
+            if(code){
+                // Exchange one-time code for session
+                adminFetch('/api/auth/code',{method:'POST',body:JSON.stringify({code:code})}).then(function(d){
+                    if(d.success){
+                        // Clean URL parameter without reload
+                        window.history.replaceState({}, document.title, window.location.pathname);
+                        loadConfig();
+                    } else {
+                        showDebug('Ошибка авторизации. Обновите страницу.');
+                    }
+                }).catch(function(){
+                    // If code exchange fails, try to get a new code and auto-redirect
+                    requestAuthCode();
+                });
+            } else {
+                // No code - request one from the adapter and auto-redirect
+                requestAuthCode();
+            }
+        }
+    });
+}
 
-// Show login modal (empty - user enters token from ioBroker admin UI)
-function showLoginModal(){$('loginModal').classList.add('active');}
-
-// Hide login modal
-function hideLoginModal(){$('loginModal').classList.remove('active');}
-
-// Handle login form submit
-function handleLogin(e){e.preventDefault();var token=gv('loginToken').trim();if(!token){showDebug('Введите токен');return;}showDebug('Авторизация...');doLogin(token).then(function(success){if(success){hideLoginModal();loadConfig();}else{showDebug('Неверный токен');}});}
+// Request a one-time auth code from the adapter and redirect to exchange it
+function requestAuthCode(){
+    adminFetch('/api/auth/init',{method:'POST',body:JSON.stringify({})}).then(function(d){
+        if(d && d.code){
+            var url = window.location.pathname + '?auth=' + encodeURIComponent(d.code);
+            window.location.replace(url);
+        } else {
+            showDebug('Не удалось получить код авторизации');
+        }
+    }).catch(function(){
+        showDebug('Ошибка инициализации авторизации');
+    });
+}
 
 function ensureConfig(){
 if(!config||typeof config!=='object')config={};
@@ -83,7 +116,7 @@ function applyFont(el,f){el.style.fontFamily=f.family;el.style.fontWeight=f.weig
 function fillFont(el,cur){cur=cur||'Arial';el.innerHTML='';var found=false;FONTS.forEach(function(f){var o=document.createElement('option');o.value=f;o.textContent=f;if(f===cur){o.selected=true;found=true;}el.appendChild(o);});if(!found){var o=document.createElement('option');o.value=cur;o.textContent=cur;o.selected=true;el.appendChild(o);}}
 function fillWeight(el,cur){cur=String(cur||'400');if(cur==='normal')cur='400';if(cur==='bold')cur='700';el.innerHTML='';WEIGHTS.forEach(function(w){var o=document.createElement('option');o.value=w[0];o.textContent=w[1];if(w[0]===cur)o.selected=true;el.appendChild(o);});}
 function barDefaults(){return{height:40,width:120,gap:8,radius:100,orient:'h',position:'top',align:'center',textAlign:'left',icon:null,iconPos:'left',active:{bg:'#0cbaba',border:'#0cbaba',font:{family:'Roboto',weight:'500',size:'14px',color:'#ffffff'}},inactive:{bg:'#2a2f36',border:'#3a4048',font:{family:'Roboto',weight:'500',size:'14px',color:'#e8eaed'}}};}
-document.addEventListener('DOMContentLoaded',function(){checkAuth().then(function(auth){if(auth){loadConfig();}else{showLoginModal();}});});
+document.addEventListener('DOMContentLoaded',function(){initAutoAuth();});
 function loadConfig(){adminFetch('/api/config').then(function(d){config=d;ensureConfig();applyScreenBg();if(!currentFloorId&&config.floors[0])currentFloorId=config.floors[0].id;renderFloorWorkspace();}).catch(function(e){ensureConfig();renderFloorWorkspace();showDebug('Ошибка: '+e.message);});}
 function saveConfig(cb){adminFetch('/api/config',{method:'POST',body:JSON.stringify(config)}).then(function(){if(cb)cb();}).catch(function(){showDebug('Ошибка сохранения');});}
 // === ОСНОВНОЙ ФОН ЭКРАНА И РАДИУС ПОДЛОЖКИ ===

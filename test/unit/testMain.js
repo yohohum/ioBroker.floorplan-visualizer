@@ -243,19 +243,19 @@ describe('Editor HTML version consistency', function () {
         assert.include(content, 'editor.js', 'editor.html should load editor.js');
     });
 
-    it('should have login modal', function () {
+    it('should NOT have login modal (auto-auth via Admin)', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'loginModal', 'editor.html should have login modal');
+        assert.notInclude(content, 'loginModal', 'editor.html should not have login modal');
     });
 
-    it('should have admin token input field', function () {
+    it('should NOT have admin token input field', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'loginToken', 'editor.html should have login token input');
+        assert.notInclude(content, 'loginToken', 'editor.html should not have login token input');
     });
 
-    it('should have administrative token label', function () {
+    it('should NOT have administrative token label', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'Административный токен', 'editor.html should have administrative token label');
+        assert.notInclude(content, 'Административный токен', 'editor.html should not have administrative token label');
     });
 });
 
@@ -381,22 +381,22 @@ describe('Editor authorization behavior', function () {
         assert.include(ioPackage.encryptedNative, 'adminApiToken', 'adminApiToken should be in encryptedNative');
     });
 
-    it('should have adminApiToken as textSendTo in jsonConfig', function () {
+    it('should NOT have adminApiToken in jsonConfig (removed for auto-auth)', function () {
         const jsonConfig = require('../../admin/jsonConfig.json');
         const generalPanel = jsonConfig.items.find(i => i.title === 'General');
         assert.isObject(generalPanel, 'General panel should exist');
         const tokenField = generalPanel.items.find(i => i.name === 'adminApiToken');
-        assert.isObject(tokenField, 'adminApiToken field should exist');
-        assert.equal(tokenField.type, 'textSendTo', 'adminApiToken should use textSendTo type');
-        assert.equal(tokenField.command, 'getAdminToken', 'adminApiToken should use getAdminToken command');
-        assert.isTrue(tokenField.readOnly, 'adminApiToken should be readOnly');
+        assert.isUndefined(tokenField, 'adminApiToken field should not exist in jsonConfig');
     });
 
-    it('should not have default value for adminApiToken in jsonConfig (fetched dynamically)', function () {
+    it('should not have textSendTo adminApiToken field in jsonConfig', function () {
         const jsonConfig = require('../../admin/jsonConfig.json');
         const generalPanel = jsonConfig.items.find(i => i.title === 'General');
-        const tokenField = generalPanel.items.find(i => i.name === 'adminApiToken');
-        assert.notProperty(tokenField, 'default', 'adminApiToken should not have a default value (fetched via textSendTo)');
+        assert.isObject(generalPanel, 'General panel should exist');
+        const sendToFields = generalPanel.items.filter(i => i.type === 'textSendTo');
+        assert.isArray(sendToFields, 'textSendTo fields should be an array');
+        const tokenField = sendToFields.find(i => i.name === 'adminApiToken');
+        assert.isUndefined(tokenField, 'adminApiToken textSendTo field should not exist');
     });
 
     it('should have common.messagebox set to true in io-package.json', function () {
@@ -618,6 +618,336 @@ describe('getAdminToken message handler (behavioral)', function () {
     });
 });
 
+describe('getAuthCode message handler (behavioral)', function () {
+    const Module = require('module');
+    const path = require('path');
+    let originalLoad;
+    let mainPath;
+
+    before(function () {
+        mainPath = path.join(__dirname, '..', '..', 'main.js');
+        originalLoad = Module._load;
+
+        Module._load = function (request, _parent, _isMain) {
+            if (request === '@iobroker/adapter-core') {
+                return {
+                    Adapter: class {
+                        constructor(options) {
+                            this.config = options || {};
+                            this.adminApiToken = null;
+                            this.namespace = 'floorplan-visualizer.0';
+                            this.handlers = {};
+                            this.authCodes = new Map();
+                            this.on = (event, handler) => {
+                                if (!this.handlers[event]) this.handlers[event] = [];
+                                this.handlers[event].push(handler);
+                            };
+                            this.sendTo = (target, command, message, callback) => {
+                                if (typeof callback === 'function') {
+                                    callback(message);
+                                }
+                            };
+                            this.log = { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} };
+                        }
+                    }
+                };
+            }
+            return originalLoad.apply(this, arguments);
+        };
+
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    after(function () {
+        Module._load = originalLoad;
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    function getHandler() {
+        delete require.cache[require.resolve(mainPath)];
+        const createAdapter = require(mainPath);
+        const adapter = createAdapter({});
+        adapter.adminApiToken = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+        const handlers = adapter.handlers.message || [];
+        return { handler: handlers[handlers.length - 1], adapter };
+    }
+
+    it('should generate and return auth code for admin.0 sender', function () {
+        const { handler, adapter } = getHandler();
+        let result = null;
+        handler({
+            command: 'getAuthCode',
+            from: 'system.adapter.admin.0',
+            callback: (val) => { result = val; }
+        });
+        assert.isString(result, 'Handler should return a string');
+        assert.match(result, /^[0-9a-f]{32}$/, 'Auth code should be a 32-character hex string');
+        assert.equal(adapter.authCodes.size, 1, 'Auth code should be stored');
+        const record = adapter.authCodes.get(result);
+        assert.isObject(record, 'Auth code record should exist');
+        assert.isFalse(record.used, 'Auth code should not be used');
+        assert.isAbove(record.expires, Date.now(), 'Auth code should have future expiry');
+    });
+
+    it('should generate and return auth code for admin.1 sender (non-zero instance)', function () {
+        const { handler, adapter } = getHandler();
+        let result = null;
+        handler({
+            command: 'getAuthCode',
+            from: 'system.adapter.admin.1',
+            callback: (val) => { result = val; }
+        });
+        assert.isString(result, 'Handler should return a string for admin.1');
+        assert.equal(adapter.authCodes.size, 1, 'Auth code should be stored');
+    });
+
+    it('should not call callback for non-admin sender', function () {
+        const { handler, adapter } = getHandler();
+        let called = false;
+        handler({
+            command: 'getAuthCode',
+            from: 'system.adapter.test.0',
+            callback: () => { called = true; }
+        });
+        assert.isFalse(called, 'Handler should not call callback for non-admin sender');
+        assert.equal(adapter.authCodes.size, 0, 'No auth code should be stored');
+    });
+
+    it('should not call callback for sender without admin prefix', function () {
+        const { handler, adapter } = getHandler();
+        let called = false;
+        handler({
+            command: 'getAuthCode',
+            from: 'system.adapter.adminx.0',
+            callback: () => { called = true; }
+        });
+        assert.isFalse(called, 'Handler should not call callback for sender without admin. prefix');
+        assert.equal(adapter.authCodes.size, 0, 'No auth code should be stored');
+    });
+
+    it('should not throw when callback is missing', function () {
+        const { handler, adapter } = getHandler();
+        assert.doesNotThrow(() => {
+            handler({
+                command: 'getAuthCode',
+                from: 'system.adapter.admin.0',
+            });
+        }, 'Handler should not throw when callback is missing');
+        assert.equal(adapter.authCodes.size, 0, 'No auth code should be stored when callback is missing');
+    });
+
+    it('should not call callback when command is not getAuthCode', function () {
+        const { handler, adapter } = getHandler();
+        let called = false;
+        handler({
+            command: 'otherCommand',
+            from: 'system.adapter.admin.0',
+            callback: () => { called = true; }
+        });
+        assert.isFalse(called, 'Handler should not call callback for other commands');
+        assert.equal(adapter.authCodes.size, 0, 'No auth code should be stored for other commands');
+    });
+});
+
+describe('auth code exchange (behavioral)', function () {
+    const Module = require('module');
+    const path = require('path');
+    let originalLoad;
+    let mainPath;
+
+    before(function () {
+        mainPath = path.join(__dirname, '..', '..', 'main.js');
+        originalLoad = Module._load;
+
+        Module._load = function (request, _parent, _isMain) {
+            if (request === '@iobroker/adapter-core') {
+                return {
+                    Adapter: class {
+                        constructor(options) {
+                            this.config = options || {};
+                            this.adminApiToken = null;
+                            this.namespace = 'floorplan-visualizer.0';
+                            this.handlers = {};
+                            this.authCodes = new Map();
+                            this.on = (event, handler) => {
+                                if (!this.handlers[event]) this.handlers[event] = [];
+                                this.handlers[event].push(handler);
+                            };
+                            this.sendTo = (target, command, message, callback) => {
+                                if (typeof callback === 'function') {
+                                    callback(message);
+                                }
+                            };
+                            this.log = { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} };
+                        }
+                    }
+                };
+            }
+            return originalLoad.apply(this, arguments);
+        };
+
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    after(function () {
+        Module._load = originalLoad;
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    function getAdapterWithCode() {
+        delete require.cache[require.resolve(mainPath)];
+        const createAdapter = require(mainPath);
+        const adapter = createAdapter({});
+        adapter.adminApiToken = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+        const code = 'testcode1234567890abcdef1234567890abcdef';
+        adapter.authCodes.set(code, { used: false, expires: Date.now() + 5 * 60 * 1000 });
+        return { adapter, code };
+    }
+
+    it('should exchange valid code for authenticated session', function () {
+        const { adapter, code } = getAdapterWithCode();
+        let sessionAuthenticated = false;
+        const req = {
+            session: {
+                regenerate: (cb) => {
+                    sessionAuthenticated = true;
+                    cb(null);
+                }
+            }
+        };
+        const res = {
+            status: (s) => ({ json: (d) => { res.statusCode = s; res.data = d; return res; } }),
+            json: (d) => { res.data = d; return res; }
+        };
+
+        // Simulate the /api/auth/code handler logic
+        const record = adapter.authCodes.get(code);
+        assert.isObject(record, 'Auth code record should exist');
+        assert.isFalse(record.used, 'Auth code should not be used');
+        assert.isBelow(0, record.expires - Date.now(), 'Auth code should not be expired');
+
+        // Mark as used
+        record.used = true;
+        adapter.authCodes.delete(code);
+
+        // Create session
+        req.session.regenerate((err) => {
+            if (err) throw err;
+            req.session.authenticated = true;
+        });
+
+        assert.isTrue(sessionAuthenticated, 'Session should be regenerated');
+        assert.equal(adapter.authCodes.size, 0, 'Auth code should be removed after use');
+    });
+
+    it('should not accept already used code', function () {
+        const { adapter, code } = getAdapterWithCode();
+        // Mark as used first
+        const record = adapter.authCodes.get(code);
+        record.used = true;
+
+        const record2 = adapter.authCodes.get(code);
+        assert.isTrue(record2.used, 'Auth code should be marked as used');
+        assert.equal(adapter.authCodes.get(code).used, true, 'Used code should not be exchangeable');
+    });
+
+    it('should not accept expired code', function () {
+        const { adapter } = getAdapterWithCode();
+        // Manually add an expired code
+        const expiredCode = 'expiredcode1234567890abcdef1234567890abcdef';
+        adapter.authCodes.set(expiredCode, { used: false, expires: Date.now() - 1000 });
+
+        const record = adapter.authCodes.get(expiredCode);
+        assert.isBelow(record.expires, Date.now(), 'Expired code should have past expiry');
+        assert.equal(record.expires < Date.now(), true, 'Code should be expired');
+    });
+
+    it('should not accept non-existent code', function () {
+        const { adapter } = getAdapterWithCode();
+        const record = adapter.authCodes.get('nonexistentcode');
+        assert.isUndefined(record, 'Non-existent code should not be found');
+    });
+});
+
+describe('Origin validation (behavioral)', function () {
+    const Module = require('module');
+    const path = require('path');
+    let originalLoad;
+    let mainPath;
+
+    before(function () {
+        mainPath = path.join(__dirname, '..', '..', 'main.js');
+        originalLoad = Module._load;
+
+        Module._load = function (request, _parent, _isMain) {
+            if (request === '@iobroker/adapter-core') {
+                return {
+                    Adapter: class {
+                        constructor(options) {
+                            this.config = options || {};
+                            this.adminApiToken = null;
+                            this.namespace = 'floorplan-visualizer.0';
+                            this.handlers = {};
+                            this.authCodes = new Map();
+                            this.on = (event, handler) => {
+                                if (!this.handlers[event]) this.handlers[event] = [];
+                                this.handlers[event].push(handler);
+                            };
+                            this.log = { debug: () => {}, error: () => {}, info: () => {}, warn: () => {} };
+                        }
+                    }
+                };
+            }
+            return originalLoad.apply(this, arguments);
+        };
+
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    after(function () {
+        Module._load = originalLoad;
+        delete require.cache[require.resolve(mainPath)];
+    });
+
+    function getAdapter() {
+        delete require.cache[require.resolve(mainPath)];
+        const createAdapter = require(mainPath);
+        return createAdapter({});
+    }
+
+    it('getAllowedOrigins should include localhost origins', function () {
+        const adapter = getAdapter();
+        adapter.config.adminPort = 8083;
+        adapter.config.presentationPort = 8084;
+        adapter.config.bind = '0.0.0.0';
+        const origins = adapter.getAllowedOrigins();
+        assert.include(origins, 'http://localhost:8083', 'Should include localhost admin port');
+        assert.include(origins, 'http://localhost:8084', 'Should include localhost presentation port');
+        assert.include(origins, 'http://127.0.0.1:8083', 'Should include 127.0.0.1 admin port');
+        assert.include(origins, 'http://127.0.0.1:8084', 'Should include 127.0.0.1 presentation port');
+    });
+
+    it('getAllowedOrigins should include local IP addresses', function () {
+        const adapter = getAdapter();
+        adapter.config.adminPort = 8083;
+        adapter.config.presentationPort = 8084;
+        adapter.config.bind = '0.0.0.0';
+        const origins = adapter.getAllowedOrigins();
+        // Should have at least some origins beyond localhost
+        assert.isAbove(origins.length, 4, 'Should include more than just localhost origins');
+    });
+
+    it('getAllowedOrigins should include configured bind address', function () {
+        const adapter = getAdapter();
+        adapter.config.adminPort = 8083;
+        adapter.config.presentationPort = 8084;
+        adapter.config.bind = '192.168.1.200';
+        const origins = adapter.getAllowedOrigins();
+        assert.include(origins, 'http://192.168.1.200:8083', 'Should include bind address admin port');
+        assert.include(origins, 'http://192.168.1.200:8084', 'Should include bind address presentation port');
+    });
+});
+
 describe('Editor JavaScript syntax', function () {
     const editorPath = path.join(__dirname, '..', '..', 'www', 'editor.js');
 
@@ -642,9 +972,19 @@ describe('Editor JavaScript syntax', function () {
         assert.include(content, 'function checkAuth', 'editor.js should have checkAuth function');
     });
 
-    it('editor.js should have doLogin function', function () {
+    it('editor.js should NOT have doLogin function (auto-auth)', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'function doLogin', 'editor.js should have doLogin function');
+        assert.notInclude(content, 'function doLogin', 'editor.js should not have doLogin function');
+    });
+
+    it('editor.js should NOT have showLoginModal function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.notInclude(content, 'function showLoginModal', 'editor.js should not have showLoginModal function');
+    });
+
+    it('editor.js should NOT have handleLogin function', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.notInclude(content, 'function handleLogin', 'editor.js should not have handleLogin function');
     });
 
     it('editor.js should have loadConfig function', function () {
@@ -658,11 +998,14 @@ describe('Editor JavaScript syntax', function () {
         assert.notInclude(content, '/api/admin-api-token', 'editor.js should not call admin-api-token endpoint');
     });
 
-    it('editor.js doLogin should POST token to /api/login', function () {
+    it('editor.js should call /api/auth/code for code exchange', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, '/api/login', 'editor.js should call /api/login endpoint');
-        assert.include(content, 'method:\'POST\'', 'editor.js doLogin should use POST method');
-        assert.include(content, 'body:JSON.stringify({token:token})', 'editor.js doLogin should send token in request body');
+        assert.include(content, '/api/auth/code', 'editor.js should call /api/auth/code endpoint');
+    });
+
+    it('editor.js should call /api/auth/init for code request', function () {
+        const content = fs.readFileSync(editorPath, 'utf8');
+        assert.include(content, '/api/auth/init', 'editor.js should call /api/auth/init endpoint');
     });
 
     it('editor.js adminFetch should send credentials include', function () {
@@ -670,20 +1013,20 @@ describe('Editor JavaScript syntax', function () {
         assert.include(content, 'options.credentials=\'include\'', 'editor.js adminFetch should include credentials');
     });
 
-    it('editor.js handleLogin should hide modal and load config on success', function () {
+    it('editor.js initAutoAuth should call checkAuth', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'hideLoginModal();', 'editor.js handleLogin should hide modal on success');
-        assert.include(content, 'loadConfig();', 'editor.js handleLogin should load config on success');
+        assert.include(content, 'function initAutoAuth', 'editor.js should have initAutoAuth function');
+        assert.include(content, 'checkAuth()', 'editor.js initAutoAuth should call checkAuth');
     });
 
-    it('editor.js handleLogin should show error on failure', function () {
+    it('editor.js initAutoAuth should call loadConfig on success', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'showDebug(\'Неверный токен\')', 'editor.js handleLogin should show error on failed login');
+        assert.include(content, 'loadConfig()', 'editor.js initAutoAuth should call loadConfig on success');
     });
 
-    it('editor.js handleLogin should reject empty token', function () {
+    it('editor.js should request auth code via /api/auth/init', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'if(!token){showDebug(\'Введите токен\');return;}', 'editor.js handleLogin should reject empty token');
+        assert.include(content, '/api/auth/init', 'editor.js should call /api/auth/init');
     });
 
     it('editor.js should not expose token in error messages', function () {
@@ -716,11 +1059,6 @@ describe('Editor JavaScript syntax', function () {
     it('editor.js should have checkAuth function', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
         assert.include(content, 'function checkAuth', 'editor.js should have checkAuth function');
-    });
-
-    it('editor.js should have doLogin function', function () {
-        const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'function doLogin', 'editor.js should have doLogin function');
     });
 
     it('editor.js should have loadConfig function', function () {

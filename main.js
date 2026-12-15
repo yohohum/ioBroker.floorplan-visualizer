@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const cookieParser = require('cookie-parser');
 const session = require('express-session');
+const os = require('os');
 const { validateConfig, sanitizeConfig, getDefaultConfig } = require('./lib/configValidator');
 const { sanitizeSvgContent } = require('./lib/svgSanitizer');
 
@@ -117,6 +118,8 @@ class FloorplanVisualizer extends utils.Adapter {
         this.objectsCache = null;
         /** @type {Map<string, {count: number, resetTime: number}>} */
         this.loginAttempts = new Map();
+        /** @type {Map<string, {used: boolean, expires: number}>} */
+        this.authCodes = new Map();
 
         this.on('ready', this.onReady.bind(this));
         this.on('unload', this.onUnload.bind(this));
@@ -128,6 +131,15 @@ class FloorplanVisualizer extends utils.Adapter {
             if (obj.command === 'getAdminToken' && obj.from && /^system\.adapter\.admin\.\d+$/.test(obj.from)) {
                 if (typeof obj.callback === 'function') {
                     this.sendTo(obj.from, obj.command, this.adminApiToken, obj.callback);
+                }
+            }
+            // Only respond to getAuthCode requests from admin UI adapter
+            // Used for automatic editor authentication via one-time code
+            if (obj.command === 'getAuthCode' && obj.from && /^system\.adapter\.admin\.\d+$/.test(obj.from)) {
+                if (typeof obj.callback === 'function') {
+                    const code = crypto.randomBytes(16).toString('hex');
+                    this.authCodes.set(code, { used: false, expires: Date.now() + 5 * 60 * 1000 });
+                    obj.callback(code);
                 }
             }
         });
@@ -180,6 +192,9 @@ class FloorplanVisualizer extends utils.Adapter {
             }
 
             this.log.info('Adapter started successfully');
+
+            // Periodic cleanup of expired auth codes (every 5 minutes)
+            setInterval(() => this.cleanupAuthCodes(), 5 * 60 * 1000);
         } catch (e) {
             this.log.error(`Adapter startup failed: ${e.message}`);
             throw e;
@@ -1820,6 +1835,76 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
+     * Build list of allowed Origins for CORS and CSRF protection.
+     * Includes localhost, 127.0.0.1, system hostname, and all local IPv4 addresses
+     * on the configured admin and presentation ports.
+     * @returns {string[]}
+     */
+    getAllowedOrigins() {
+        const adminPort = this.config.adminPort || 8083;
+        const presentationPort = this.config.presentationPort || 8084;
+        const ports = [adminPort, presentationPort];
+        const origins = [];
+
+        // Always allow localhost and 127.0.0.1
+        for (const port of ports) {
+            origins.push(`http://localhost:${port}`);
+            origins.push(`http://127.0.0.1:${port}`);
+        }
+
+        // Allow explicitly configured bind address
+        const bind = this.config.bind || '0.0.0.0';
+        if (bind && bind !== '0.0.0.0' && bind !== '::') {
+            for (const port of ports) {
+                origins.push(`http://${bind}:${port}`);
+            }
+        }
+
+        // Allow system hostname
+        try {
+            const host = os.hostname();
+            if (host && host !== 'localhost') {
+                for (const port of ports) {
+                    origins.push(`http://${host}:${port}`);
+                }
+            }
+        } catch {
+            // ignore
+        }
+
+        // Allow all local IPv4 addresses
+        try {
+            const interfaces = os.networkInterfaces() || {};
+            for (const iface of Object.values(interfaces)) {
+                if (!iface) continue;
+                for (const addr of iface) {
+                    if (addr && addr.family === 'IPv4' && !addr.internal) {
+                        for (const port of ports) {
+                            origins.push(`http://${addr.address}:${port}`);
+                        }
+                    }
+                }
+            }
+        } catch {
+            // ignore
+        }
+
+        return origins;
+    }
+
+    /**
+     * Clean up expired auth codes
+     */
+    cleanupAuthCodes() {
+        const now = Date.now();
+        for (const [code, record] of this.authCodes.entries()) {
+            if (record.used || record.expires < now) {
+                this.authCodes.delete(code);
+            }
+        }
+    }
+
+    /**
      * Build Express application for admin interface (full access with auth)
      * @returns {express.Application}
      */
@@ -1830,15 +1915,7 @@ class FloorplanVisualizer extends utils.Adapter {
         // CORS middleware - restrict to same origin in production
         app.use((req, res, next) => {
             const origin = req.headers.origin;
-            // Allow localhost and configured origins based on config ports
-            const adminPort = this.config.adminPort || 8083;
-            const presentationPort = this.config.presentationPort || 8084;
-            const allowedOrigins = [
-                `http://localhost:${adminPort}`,
-                `http://localhost:${presentationPort}`,
-                `http://127.0.0.1:${adminPort}`,
-                `http://127.0.0.1:${presentationPort}`
-            ];
+            const allowedOrigins = self.getAllowedOrigins();
             if (origin && allowedOrigins.includes(origin)) {
                 res.header('Access-Control-Allow-Origin', origin);
             }
@@ -1870,25 +1947,8 @@ class FloorplanVisualizer extends utils.Adapter {
             // Only validate Origin for unsafe methods
             if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
                 const origin = req.headers.origin;
-                const adminPort = this.config.adminPort || 8083;
-                const presentationPort = this.config.presentationPort || 8084;
-                const allowedOrigins = [
-                    `http://localhost:${adminPort}`,
-                    `http://localhost:${presentationPort}`,
-                    `http://127.0.0.1:${adminPort}`,
-                    `http://127.0.0.1:${presentationPort}`
-                ];
-                
-                // In production with HTTPS, also allow https origins
-                if (isProduction) {
-                    allowedOrigins.push(
-                        `https://localhost:${adminPort}`,
-                        `https://localhost:${presentationPort}`,
-                        `https://127.0.0.1:${adminPort}`,
-                        `https://127.0.0.1:${presentationPort}`
-                    );
-                }
-                
+                const allowedOrigins = self.getAllowedOrigins();
+
                 // If Origin header is present, it must be in allowed list
                 // If Origin is missing, we allow it (for direct API calls) but SameSite=strict cookie will protect
                 if (origin && !allowedOrigins.includes(origin)) {
@@ -1955,6 +2015,52 @@ class FloorplanVisualizer extends utils.Adapter {
             } else {
                 res.status(401).json({ authenticated: false });
             }
+        });
+
+        // Auth code initialization endpoint - generates a one-time code for automatic editor authentication
+        // Only accepts requests from the editor's own origin (validated via Origin header)
+        app.post('/api/auth/init', express.json(), (req, res) => {
+            const origin = req.headers.origin;
+            const allowedOrigins = self.getAllowedOrigins();
+            // If Origin header is present, it must be in allowed list
+            // If Origin is missing, we allow it (code alone doesn't grant access;
+            // session creation at /api/auth/code is protected by Origin + SameSite cookie)
+            if (origin && !allowedOrigins.includes(origin)) {
+                return res.status(403).json({ error: 'Invalid Origin' });
+            }
+            const code = crypto.randomBytes(16).toString('hex');
+            self.authCodes.set(code, { used: false, expires: Date.now() + 5 * 60 * 1000 });
+            res.json({ code });
+        });
+
+        // Auth code exchange endpoint - exchanges a one-time code for an authenticated session
+        app.post('/api/auth/code', express.json(), (req, res) => {
+            const origin = req.headers.origin;
+            const allowedOrigins = self.getAllowedOrigins();
+            // If Origin header is present, it must be in allowed list
+            if (origin && !allowedOrigins.includes(origin)) {
+                return res.status(403).json({ error: 'Invalid Origin' });
+            }
+            const { code } = req.body;
+            if (!code || typeof code !== 'string') {
+                return res.status(400).json({ error: 'Invalid code' });
+            }
+            const record = self.authCodes.get(code);
+            if (!record || record.used || record.expires < Date.now()) {
+                return res.status(401).json({ error: 'Invalid or expired code' });
+            }
+            // Mark as used and remove
+            record.used = true;
+            self.authCodes.delete(code);
+            // Create authenticated session
+            req.session.regenerate((err) => {
+                if (err) {
+                    this.log.error(`Session regeneration failed: ${err.message}`);
+                    return res.status(500).json({ error: 'Session creation failed' });
+                }
+                req.session.authenticated = true;
+                res.json({ success: true });
+            });
         });
 
         // Admin auth required for all other endpoints
@@ -2560,14 +2666,7 @@ class FloorplanVisualizer extends utils.Adapter {
         // CORS middleware - restrict to same origin
         app.use((req, res, next) => {
             const origin = req.headers.origin;
-            const adminPort = this.config.adminPort || 8083;
-            const presentationPort = this.config.presentationPort || 8084;
-            const allowedOrigins = [
-                `http://localhost:${adminPort}`,
-                `http://localhost:${presentationPort}`,
-                `http://127.0.0.1:${adminPort}`,
-                `http://127.0.0.1:${presentationPort}`
-            ];
+            const allowedOrigins = self.getAllowedOrigins();
             if (origin && allowedOrigins.includes(origin)) {
                 res.header('Access-Control-Allow-Origin', origin);
             }

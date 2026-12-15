@@ -1342,6 +1342,62 @@ tests.integration(adapterDir, {
                 });
             });
 
+            // === /api/auth HTTP Integration Tests ===
+            describe('/api/auth endpoint', function () {
+                it('should generate one-time auth code via /api/auth/init', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    const response = await axios.post(
+                        'http://127.0.0.1:8083/api/auth/init',
+                        {},
+                        { timeout: 5000, withCredentials: true }
+                    );
+
+                    assert.equal(response.status, 200, 'Should return HTTP 200');
+                    assert.isString(response.data.code, 'Should return auth code');
+                    assert.match(response.data.code, /^[0-9a-f]{32}$/, 'Auth code should be 32-character hex string');
+                });
+
+                it('should reject invalid auth code via /api/auth/code', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    try {
+                        await axios.post(
+                            'http://127.0.0.1:8083/api/auth/code',
+                            { code: 'invalid-code-12345' },
+                            { timeout: 5000, withCredentials: true }
+                        );
+                        assert.fail('Should have thrown for invalid code');
+                    } catch (error) {
+                        assert.equal(error.response.status, 401, 'Should return HTTP 401 for invalid code');
+                        assert.include(error.response.data.error, 'Invalid or expired code', 'Should report invalid/expired code');
+                    }
+                });
+
+                it('should reject auth code init from foreign origin', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    try {
+                        await axios.post(
+                            'http://127.0.0.1:8083/api/auth/init',
+                            {},
+                            {
+                                timeout: 5000,
+                                withCredentials: true,
+                                headers: { Origin: 'http://evil.example.com:9999' }
+                            }
+                        );
+                        assert.fail('Should have thrown for foreign origin');
+                    } catch (error) {
+                        assert.equal(error.response.status, 403, 'Should return HTTP 403 for foreign origin');
+                        assert.include(error.response.data.error, 'Invalid Origin', 'Should report invalid origin');
+                    }
+                });
+            });
+
             // === PNG/JPEG Validation Regression Tests ===
             const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
 
