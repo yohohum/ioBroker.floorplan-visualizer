@@ -1344,19 +1344,21 @@ tests.integration(adapterDir, {
 
             // === /api/auth HTTP Integration Tests ===
             describe('/api/auth endpoint', function () {
-                it('should generate one-time auth code via /api/auth/init', async function () {
+                it('should NOT expose /api/auth/init publicly (code generation only via Admin sendTo)', async function () {
                     this.timeout(10000);
                     const axios = require('axios');
 
-                    const response = await axios.post(
-                        'http://127.0.0.1:8083/api/auth/init',
-                        {},
-                        { timeout: 5000, withCredentials: true }
-                    );
-
-                    assert.equal(response.status, 200, 'Should return HTTP 200');
-                    assert.isString(response.data.code, 'Should return auth code');
-                    assert.match(response.data.code, /^[0-9a-f]{32}$/, 'Auth code should be 32-character hex string');
+                    try {
+                        await axios.post(
+                            'http://127.0.0.1:8083/api/auth/init',
+                            {},
+                            { timeout: 5000, withCredentials: true }
+                        );
+                        assert.fail('Should not allow public code generation via /api/auth/init');
+                    } catch (error) {
+                        // Endpoint removed - falls through to requireAdminAuth middleware which returns 401
+                        assert.equal(error.response.status, 401, '/api/auth/init should require admin authentication');
+                    }
                 });
 
                 it('should reject invalid auth code via /api/auth/code', async function () {
@@ -1376,14 +1378,14 @@ tests.integration(adapterDir, {
                     }
                 });
 
-                it('should reject auth code init from foreign origin', async function () {
+                it('should reject auth code exchange from foreign origin', async function () {
                     this.timeout(10000);
                     const axios = require('axios');
 
                     try {
                         await axios.post(
-                            'http://127.0.0.1:8083/api/auth/init',
-                            {},
+                            'http://127.0.0.1:8083/api/auth/code',
+                            { code: 'any-code' },
                             {
                                 timeout: 5000,
                                 withCredentials: true,
@@ -1395,6 +1397,36 @@ tests.integration(adapterDir, {
                         assert.equal(error.response.status, 403, 'Should return HTTP 403 for foreign origin');
                         assert.include(error.response.data.error, 'Invalid Origin', 'Should report invalid origin');
                     }
+                });
+
+                it('should NOT create admin session without valid auth code', async function () {
+                    this.timeout(10000);
+                    const axios = require('axios');
+
+                    // Try to access session without authentication
+                    let sessionResponse;
+                    try {
+                        sessionResponse = await axios.get(
+                            'http://127.0.0.1:8083/api/session',
+                            { timeout: 5000, withCredentials: true }
+                        );
+                    } catch (error) {
+                        sessionResponse = error.response;
+                    }
+                    assert.equal(sessionResponse.status, 401, 'Session check should return HTTP 401 without authentication');
+                    assert.equal(sessionResponse.data.authenticated, false, 'Session should not be authenticated');
+
+                    // Try to access protected config without session
+                    let configResponse;
+                    try {
+                        configResponse = await axios.get(
+                            'http://127.0.0.1:8083/api/config',
+                            { timeout: 5000, withCredentials: true }
+                        );
+                    } catch (error) {
+                        configResponse = error.response;
+                    }
+                    assert.equal(configResponse.status, 401, 'Config should require authentication');
                 });
             });
 

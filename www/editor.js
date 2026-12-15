@@ -51,42 +51,8 @@ function initAutoAuth(){
         if(auth){
             loadConfig();
         } else {
-            // Check for one-time auth code in URL (set by Admin-initiated auth flow)
-            var params = new URLSearchParams(window.location.search);
-            var code = params.get('auth');
-            if(code){
-                // Exchange one-time code for session
-                adminFetch('/api/auth/code',{method:'POST',body:JSON.stringify({code:code})}).then(function(d){
-                    if(d.success){
-                        // Clean URL parameter without reload
-                        window.history.replaceState({}, document.title, window.location.pathname);
-                        loadConfig();
-                    } else {
-                        showDebug('Ошибка авторизации. Обновите страницу.');
-                    }
-                }).catch(function(){
-                    // If code exchange fails, try to get a new code and auto-redirect
-                    requestAuthCode();
-                });
-            } else {
-                // No code - request one from the adapter and auto-redirect
-                requestAuthCode();
-            }
+            showDebug('Авторизуйтесь через ioBroker Admin');
         }
-    });
-}
-
-// Request a one-time auth code from the adapter and redirect to exchange it
-function requestAuthCode(){
-    adminFetch('/api/auth/init',{method:'POST',body:JSON.stringify({})}).then(function(d){
-        if(d && d.code){
-            var url = window.location.pathname + '?auth=' + encodeURIComponent(d.code);
-            window.location.replace(url);
-        } else {
-            showDebug('Не удалось получить код авторизации');
-        }
-    }).catch(function(){
-        showDebug('Ошибка инициализации авторизации');
     });
 }
 

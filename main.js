@@ -2017,23 +2017,9 @@ class FloorplanVisualizer extends utils.Adapter {
             }
         });
 
-        // Auth code initialization endpoint - generates a one-time code for automatic editor authentication
-        // Only accepts requests from the editor's own origin (validated via Origin header)
-        app.post('/api/auth/init', express.json(), (req, res) => {
-            const origin = req.headers.origin;
-            const allowedOrigins = self.getAllowedOrigins();
-            // If Origin header is present, it must be in allowed list
-            // If Origin is missing, we allow it (code alone doesn't grant access;
-            // session creation at /api/auth/code is protected by Origin + SameSite cookie)
-            if (origin && !allowedOrigins.includes(origin)) {
-                return res.status(403).json({ error: 'Invalid Origin' });
-            }
-            const code = crypto.randomBytes(16).toString('hex');
-            self.authCodes.set(code, { used: false, expires: Date.now() + 5 * 60 * 1000 });
-            res.json({ code });
-        });
-
         // Auth code exchange endpoint - exchanges a one-time code for an authenticated session
+        // Codes can only be created via sendTo message from ioBroker Admin (system.adapter.admin.N)
+        // This endpoint does NOT generate codes - it only validates and consumes them
         app.post('/api/auth/code', express.json(), (req, res) => {
             const origin = req.headers.origin;
             const allowedOrigins = self.getAllowedOrigins();

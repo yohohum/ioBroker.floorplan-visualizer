@@ -998,14 +998,9 @@ describe('Editor JavaScript syntax', function () {
         assert.notInclude(content, '/api/admin-api-token', 'editor.js should not call admin-api-token endpoint');
     });
 
-    it('editor.js should call /api/auth/code for code exchange', function () {
+    it('editor.js should NOT call /api/auth/init publicly', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, '/api/auth/code', 'editor.js should call /api/auth/code endpoint');
-    });
-
-    it('editor.js should call /api/auth/init for code request', function () {
-        const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, '/api/auth/init', 'editor.js should call /api/auth/init endpoint');
+        assert.notInclude(content, '/api/auth/init', 'editor.js should not call /api/auth/init publicly');
     });
 
     it('editor.js adminFetch should send credentials include', function () {
@@ -1022,11 +1017,6 @@ describe('Editor JavaScript syntax', function () {
     it('editor.js initAutoAuth should call loadConfig on success', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
         assert.include(content, 'loadConfig()', 'editor.js initAutoAuth should call loadConfig on success');
-    });
-
-    it('editor.js should request auth code via /api/auth/init', function () {
-        const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, '/api/auth/init', 'editor.js should call /api/auth/init');
     });
 
     it('editor.js should not expose token in error messages', function () {
