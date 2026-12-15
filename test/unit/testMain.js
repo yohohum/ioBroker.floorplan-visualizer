@@ -358,8 +358,8 @@ describe('Editor authorization behavior', function () {
         assert.include(mainContent, 'this.sendTo(obj.from, obj.command, this.adminApiToken, obj.callback)', 'main.js should use sendTo to deliver token via obj.callback');
     });
 
-    it('should check obj.from starts with admin adapter prefix', function () {
-        assert.include(mainContent, 'obj.from.startsWith(\'system.adapter.admin.\')', 'main.js should check obj.from starts with system.adapter.admin.');
+    it('should check obj.from matches strict admin instance regex', function () {
+        assert.include(mainContent, '/^system\\.adapter\\.admin\\.\\d+$/', 'main.js should check obj.from against strict admin instance regex');
     });
 
     it('should check obj.callback exists before calling', function () {
@@ -462,51 +462,103 @@ describe('getAdminToken message handler (behavioral)', function () {
 
     const TEST_TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
-    it('should call sendTo with correct arguments for admin.0 sender', function () {
+    it('should call sendTo for admin.0 sender', function () {
         const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.admin.0',
             callback: () => {}
         });
-        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once');
+        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once for admin.0');
         assert.equal(adapter.sendToCalls[0].target, 'system.adapter.admin.0', 'sendTo target should be obj.from');
         assert.equal(adapter.sendToCalls[0].command, 'getAdminToken', 'sendTo command should be obj.command');
         assert.equal(adapter.sendToCalls[0].message, TEST_TOKEN, 'sendTo message should be adminApiToken');
         assert.isFunction(adapter.sendToCalls[0].callback, 'sendTo callback should be obj.callback');
     });
 
-    it('should call sendTo with correct arguments for admin.1 sender (non-zero instance)', function () {
+    it('should call sendTo for admin.1 sender (non-zero instance)', function () {
         const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.admin.1',
             callback: () => {}
         });
-        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once');
+        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once for admin.1');
         assert.equal(adapter.sendToCalls[0].target, 'system.adapter.admin.1', 'sendTo target should be obj.from');
         assert.equal(adapter.sendToCalls[0].command, 'getAdminToken', 'sendTo command should be obj.command');
         assert.equal(adapter.sendToCalls[0].message, TEST_TOKEN, 'sendTo message should be adminApiToken');
     });
 
-    it('should not call sendTo for non-admin sender', function () {
+    it('should call sendTo for admin.12 sender (multi-digit instance)', function () {
         const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
-            from: 'system.adapter.test.0',
+            from: 'system.adapter.admin.12',
             callback: () => {}
         });
-        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for non-admin sender');
+        assert.equal(adapter.sendToCalls.length, 1, 'sendTo should be called once for admin.12');
+        assert.equal(adapter.sendToCalls[0].target, 'system.adapter.admin.12', 'sendTo target should be obj.from');
+        assert.equal(adapter.sendToCalls[0].command, 'getAdminToken', 'sendTo command should be obj.command');
+        assert.equal(adapter.sendToCalls[0].message, TEST_TOKEN, 'sendTo message should be adminApiToken');
     });
 
-    it('should not call sendTo for sender without admin prefix', function () {
+    it('should not call sendTo for admin.fake.0 sender', function () {
+        const { handler, adapter } = getHandler();
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.admin.fake.0',
+            callback: () => {}
+        });
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for admin.fake.0');
+    });
+
+    it('should not call sendTo for adminx.0 sender', function () {
         const { handler, adapter } = getHandler();
         handler({
             command: 'getAdminToken',
             from: 'system.adapter.adminx.0',
             callback: () => {}
         });
-        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for sender without admin. prefix');
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for adminx.0');
+    });
+
+    it('should not call sendTo for admin.0.extra sender', function () {
+        const { handler, adapter } = getHandler();
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.admin.0.extra',
+            callback: () => {}
+        });
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for admin.0.extra');
+    });
+
+    it('should not call sendTo for test.0 sender', function () {
+        const { handler, adapter } = getHandler();
+        handler({
+            command: 'getAdminToken',
+            from: 'system.adapter.test.0',
+            callback: () => {}
+        });
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called for test.0');
+    });
+
+    it('should not call sendTo when from is missing', function () {
+        const { handler, adapter } = getHandler();
+        handler({
+            command: 'getAdminToken',
+            callback: () => {}
+        });
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called when from is missing');
+    });
+
+    it('should not call sendTo when from is empty string', function () {
+        const { handler, adapter } = getHandler();
+        handler({
+            command: 'getAdminToken',
+            from: '',
+            callback: () => {}
+        });
+        assert.equal(adapter.sendToCalls.length, 0, 'sendTo should not be called when from is empty');
     });
 
     it('should not throw when callback is missing', function () {
