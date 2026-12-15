@@ -35,7 +35,7 @@
         },
         {
           "type": "text",
-          "name": "adminApiTokenValue",
+          "name": "adminApiToken",
           "label": "Admin API Token (for editor login)",
           "default": "",
           "readOnly": true,
