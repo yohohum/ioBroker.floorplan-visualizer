@@ -1296,6 +1296,19 @@ tests.integration(adapterDir, {
                         assert.notInclude(error.response.data.error, TEST_ADMIN_TOKEN, 'Should not expose real token');
                         assert.notProperty(error.response.data, 'token', 'Should not include token in error response');
                     }
+
+                    // Verify no authenticated session was created
+                    let sessionResponse;
+                    try {
+                        sessionResponse = await axios.get(
+                            'http://127.0.0.1:8083/api/session',
+                            { timeout: 5000, withCredentials: true }
+                        );
+                    } catch (error) {
+                        sessionResponse = error.response;
+                    }
+                    assert.equal(sessionResponse.status, 401, 'Session check should return HTTP 401 after invalid login');
+                    assert.equal(sessionResponse.data.authenticated, false, 'Session should not be authenticated after invalid login');
                 });
 
                 it('should reject empty token with 401', async function () {
@@ -1313,6 +1326,19 @@ tests.integration(adapterDir, {
                         assert.equal(error.response.status, 401, 'Should return HTTP 401');
                         assert.notInclude(error.response.data.error, TEST_ADMIN_TOKEN, 'Should not expose real token');
                     }
+
+                    // Verify no authenticated session was created
+                    let sessionResponse;
+                    try {
+                        sessionResponse = await axios.get(
+                            'http://127.0.0.1:8083/api/session',
+                            { timeout: 5000, withCredentials: true }
+                        );
+                    } catch (error) {
+                        sessionResponse = error.response;
+                    }
+                    assert.equal(sessionResponse.status, 401, 'Session check should return HTTP 401 after empty login attempt');
+                    assert.equal(sessionResponse.data.authenticated, false, 'Session should not be authenticated after empty login attempt');
                 });
             });
 
