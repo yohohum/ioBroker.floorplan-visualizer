@@ -11,13 +11,8 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 const zlib = require('zlib');
-const cookieParser = require('cookie-parser');
-const session = require('express-session');
-const os = require('os');
 const { validateConfig, sanitizeConfig, getDefaultConfig } = require('./lib/configValidator');
-const { sanitizeSvgContent } = require('./lib/svgSanitizer');
 
 /**
  * @typedef {Object} FloorConfig
@@ -93,8 +88,6 @@ class FloorplanVisualizer extends utils.Adapter {
         });
 
         /** @type {http.Server|null} */
-        this.adminServer = null;
-        /** @type {http.Server|null} */
         this.presentationServer = null;
         /** @type {string|null} */
         this.uploadDir = null;
@@ -104,10 +97,6 @@ class FloorplanVisualizer extends utils.Adapter {
         this.webHost = '127.0.0.1';
         /** @type {number} */
         this.webPort = 8082;
-        /** @type {string|null} */
-        this.adminApiToken = null;
-        /** @type {string|null} */
-        this.sessionSecret = null;
         /** @type {Set<string>} */
         this.allowedPresentationStateIds = new Set();
         /** @type {Map<string, string>} */
@@ -116,33 +105,11 @@ class FloorplanVisualizer extends utils.Adapter {
         this.currentConfig = null;
         /** @type {Object|null} */
         this.objectsCache = null;
-        /** @type {Map<string, {count: number, resetTime: number}>} */
-        this.loginAttempts = new Map();
-        /** @type {Map<string, {used: boolean, expires: number}>} */
-        this.authCodes = new Map();
 
         this.on('ready', this.onReady.bind(this));
         this.on('unload', this.onUnload.bind(this));
         this.on('objectChange', this.onObjectChange.bind(this));
         this.on('stateChange', this.onStateChange.bind(this));
-        this.on('message', (obj) => {
-            // Only respond to getAdminToken requests from admin UI adapter
-            // Accept strictly system.adapter.admin.N where N is one or more digits
-            if (obj.command === 'getAdminToken' && obj.from && /^system\.adapter\.admin\.\d+$/.test(obj.from)) {
-                if (typeof obj.callback === 'function') {
-                    this.sendTo(obj.from, obj.command, this.adminApiToken, obj.callback);
-                }
-            }
-            // Only respond to getAuthCode requests from admin UI adapter
-            // Used for automatic editor authentication via one-time code
-            if (obj.command === 'getAuthCode' && obj.from && /^system\.adapter\.admin\.\d+$/.test(obj.from)) {
-                if (typeof obj.callback === 'function') {
-                    const code = crypto.randomBytes(16).toString('hex');
-                    this.authCodes.set(code, { used: false, expires: Date.now() + 5 * 60 * 1000 });
-                    obj.callback(code);
-                }
-            }
-        });
     }
 
     /**
@@ -162,39 +129,24 @@ class FloorplanVisualizer extends utils.Adapter {
             // Detect web adapter port
             await this.detectWebAdapter();
 
-            // Generate or load admin API token
-            await this.initAdminApiToken();
-
-            // Generate or load session secret for admin authentication
-            await this.initSessionSecret();
-
             // Load current config and build allowed state IDs for presentation
             await this.loadConfigAndBuildAllowlist();
 
             // Validate and normalize config
             this.validateAndNormalizeConfig();
 
-            // Start HTTP servers with separate apps and rollback on failure
+            // Upload editor static files to ioBroker file system (served by Web Adapter)
+            await this.uploadEditorFiles();
+
+            // Start presentation server only (editor is served by Web Adapter)
             try {
-                await this.startServer(this.config.adminPort, 'admin');
-                try {
-                    await this.startServer(this.config.presentationPort, 'presentation');
-                } catch (e) {
-                    // Rollback: close admin server if presentation failed
-                    this.log.error(`Presentation server failed to start, rolling back admin server: ${e.message}`);
-                    await this.closeServer(this.adminServer, 'admin');
-                    this.adminServer = null;
-                    throw e;
-                }
+                await this.startServer(this.config.presentationPort, 'presentation');
             } catch (e) {
-                this.log.error(`Failed to start servers: ${e.message}`);
+                this.log.error(`Presentation server failed to start: ${e.message}`);
                 throw e;
             }
 
             this.log.info('Adapter started successfully');
-
-            // Periodic cleanup of expired auth codes (every 5 minutes)
-            setInterval(() => this.cleanupAuthCodes(), 5 * 60 * 1000);
         } catch (e) {
             this.log.error(`Adapter startup failed: ${e.message}`);
             throw e;
@@ -416,33 +368,6 @@ class FloorplanVisualizer extends utils.Adapter {
         // Only 'switch' type devices are controllable in presentation mode
         // 'indicator' and 'value' are read-only
         return deviceType === 'switch';
-    }
-
-    /**
-     * Middleware to verify admin API session
-     * @param {express.Request} req
-     * @param {express.Response} res
-     * @param {Function} next
-     */
-    requireAdminAuth(req, res, next) {
-        // Check session authentication
-        if (req.session && req.session.authenticated) {
-            return next();
-        }
-
-        // Also support Bearer token for API clients
-        const authHeader = req.headers.authorization;
-        const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
-
-        if (token && token === this.adminApiToken) {
-            return next();
-        }
-
-        // Debug logging for token mismatch (no token material is ever written to logs)
-        this.log.debug('Admin API authentication failed: invalid token');
-        
-        this.log.warn(`Unauthorized admin API access from ${req.ip}: ${req.method} ${req.path}`);
-        return res.status(401).json({ error: 'Unauthorized' });
     }
 
     /**
@@ -1539,234 +1464,6 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
-     * Safely write file atomically with symlink protection
-     * @param {string} filePath - Destination file path
-     * @param {Buffer|string} content - File content
-     * @returns {Promise<void>}
-     */
-    async writeFileAtomic(filePath, content) {
-        const dir = path.dirname(filePath);
-        const baseName = path.basename(filePath);
-        // Create unique temp filename in same directory
-        const tempName = `.${baseName}.tmp.${crypto.randomBytes(16).toString('hex')}`;
-        const tempPath = path.join(dir, tempName);
-
-        // Resolve paths to ensure they're within upload directory
-        const resolvedUploadDir = path.resolve(this.uploadDir);
-        const resolvedDir = path.resolve(dir);
-        const resolvedFilePath = path.resolve(filePath);
-        const resolvedTempPath = path.resolve(tempPath);
-
-        // Verify all paths are within upload directory
-        if (!resolvedDir.startsWith(resolvedUploadDir + path.sep) && resolvedDir !== resolvedUploadDir) {
-            throw new Error('Invalid directory path');
-        }
-        if (!resolvedFilePath.startsWith(resolvedUploadDir + path.sep) && resolvedFilePath !== resolvedUploadDir) {
-            throw new Error('Invalid file path');
-        }
-        if (!resolvedTempPath.startsWith(resolvedUploadDir + path.sep) && resolvedTempPath !== resolvedUploadDir) {
-            throw new Error('Invalid temp file path');
-        }
-
-        // Ensure directory exists
-        if (!fs.existsSync(resolvedDir)) {
-            fs.mkdirSync(resolvedDir, { recursive: true });
-        }
-
-        // Use O_EXCL flag to prevent overwrite and follow symlinks
-        // Write to temp file first
-        let fd;
-        try {
-            fd = fs.openSync(tempPath, 'wx'); // 'wx' = write, exclusive create, fail if exists
-        } catch (e) {
-            if (e.code === 'EEXIST') {
-                throw new Error('File already exists');
-            }
-            throw e;
-        }
-
-        try {
-            fs.writeSync(fd, content);
-            fs.closeSync(fd);
-            fd = null;
-
-            // Check if destination file already exists before rename
-            // This prevents overwrite (renameSync on POSIX overwrites by default)
-            if (fs.existsSync(filePath)) {
-                throw new Error('File already exists');
-            }
-
-            // Atomic rename
-            fs.renameSync(tempPath, filePath);
-        } catch (e) {
-            // Cleanup temp file on error
-            if (fd !== null) {
-                try { fs.closeSync(fd); } catch (_) { /* ignore */ }
-            }
-            try { fs.unlinkSync(tempPath); } catch (_) { /* ignore */ }
-            throw e;
-        }
-    }
-
-    /**
-     * Check if path is a symlink or contains symlinks in its components
-     * @param {string} filePath - Path to check
-     * @returns {boolean} true if safe (no symlinks)
-     */
-    isPathSafeFromSymlinks(filePath) {
-        try {
-            const resolvedUploadDir = path.resolve(this.uploadDir);
-            const resolvedFilePath = path.resolve(filePath);
-
-            // Check each component of the path for symlinks
-            let currentPath = resolvedUploadDir;
-            const relativeParts = path.relative(resolvedUploadDir, resolvedFilePath).split(path.sep);
-
-            for (const part of relativeParts) {
-                currentPath = path.join(currentPath, part);
-                try {
-                    const stats = fs.lstatSync(currentPath);
-                    if (stats.isSymbolicLink()) {
-                        return false;
-                    }
-                } catch (e) {
-                    // If we can't stat, it might not exist yet - that's ok for new files
-                    if (e.code !== 'ENOENT') {
-                        return false;
-                    }
-                }
-            }
-            return true;
-        } catch (e) {
-            return false;
-        }
-    }
-    async initAdminApiToken() {
-        // Check if token exists in native config
-        if (this.config.adminApiToken && typeof this.config.adminApiToken === 'string' && this.config.adminApiToken.length >= 32) {
-            this.adminApiToken = this.config.adminApiToken;
-            this.log.debug('Using existing admin API token');
-            return;
-        }
-
-        // Fall back: check config state for adminApiToken
-        try {
-            const configState = await this.getStateAsync('config');
-            if (configState && configState.val) {
-                const parsedConfig = JSON.parse(configState.val);
-                if (parsedConfig.adminApiToken && typeof parsedConfig.adminApiToken === 'string' && parsedConfig.adminApiToken.length >= 32) {
-                    this.adminApiToken = parsedConfig.adminApiToken;
-                    this.config.adminApiToken = this.adminApiToken;
-                    this.log.debug('Using admin API token from config state');
-                    return;
-                }
-            }
-        } catch (e) {
-            this.log.debug(`Could not read admin API token from config state: ${e.message}`);
-        }
-
-        // Generate new secure token
-        this.adminApiToken = crypto.randomBytes(32).toString('hex');
-        // Update native config with the new token - preserve all existing object fields including type
-        const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
-        const newConfig = { ...this.config, adminApiToken: this.adminApiToken };
-        if (adapterObj) {
-            await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
-                ...adapterObj,
-                native: newConfig
-            });
-        } else {
-            await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
-                type: 'adapter',
-                common: {
-                    name: this.name,
-                    version: this.version,
-                    title: 'Floor Plan Visualizer'
-                },
-                native: newConfig
-            });
-        }
-        this.config = newConfig;
-        this.log.info('Generated new admin API token');
-    }
-
-    /**
-     * Generate or load session secret for admin authentication
-     */
-    async initSessionSecret() {
-        // Check if session secret exists in native config
-        if (this.config.sessionSecret && typeof this.config.sessionSecret === 'string' && this.config.sessionSecret.length >= 32) {
-            this.sessionSecret = this.config.sessionSecret;
-            this.log.debug('Using existing session secret');
-        } else {
-            // Generate new secure session secret
-            this.sessionSecret = crypto.randomBytes(32).toString('hex');
-            // Update native config with the new secret - preserve all existing object fields including type
-            const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
-            const newConfig = { ...this.config, sessionSecret: this.sessionSecret };
-            if (adapterObj) {
-                await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
-                    ...adapterObj,
-                    native: newConfig
-                });
-            } else {
-                await this.setForeignObjectAsync(`system.adapter.${this.namespace}`, {
-                    type: 'adapter',
-                    common: {
-                        name: this.name,
-                        version: this.version,
-                        title: 'Floor Plan Visualizer'
-                    },
-                    native: newConfig
-                });
-            }
-            this.config = newConfig;
-            this.log.info('Generated new session secret');
-        }
-    }
-
-    /**
-     * Clean up expired login attempt records
-     */
-    cleanupLoginAttempts() {
-        const now = Date.now();
-        for (const [ip, data] of this.loginAttempts.entries()) {
-            if (data.resetTime < now) {
-                this.loginAttempts.delete(ip);
-            }
-        }
-    }
-
-    /**
-     * Check if IP is rate limited for login
-     * @param {string} ip
-     * @returns {boolean}
-     */
-    isLoginRateLimited(ip) {
-        this.cleanupLoginAttempts();
-        const data = this.loginAttempts.get(ip);
-        if (!data) return false;
-        // Allow max 5 attempts per 15 minutes
-        return data.count >= 5 && data.resetTime > Date.now();
-    }
-
-    /**
-     * Record a login attempt
-     * @param {string} ip
-     * @param {boolean} success
-     */
-    recordLoginAttempt(ip, success) {
-        if (success) {
-            this.loginAttempts.delete(ip);
-            return;
-        }
-        const now = Date.now();
-        const data = this.loginAttempts.get(ip) || { count: 0, resetTime: now + 15 * 60 * 1000 }; // 15 minutes
-        data.count++;
-        this.loginAttempts.set(ip, data);
-    }
-
-    /**
      * Start HTTP server
      * @param {number} port
      * @param {'admin'|'presentation'} kind
@@ -1786,25 +1483,12 @@ class FloorplanVisualizer extends utils.Adapter {
                 return reject(new Error(`Invalid bind address: ${bindAddress}`));
             }
 
-            // Check for port conflict with already STARTED servers
-            if (this.adminServer && kind === 'presentation' && this.getServerPort(this.adminServer) === portNum) {
-                return reject(new Error(`Admin and presentation ports cannot be the same: ${portNum}`));
-            }
-            if (this.presentationServer && kind === 'admin' && this.getServerPort(this.presentationServer) === portNum) {
-                return reject(new Error(`Admin and presentation ports cannot be the same: ${portNum}`));
-            }
-
-            const app = kind === 'admin' ? this.buildAdminApp() : this.buildPresentationApp();
+            const app = this.buildPresentationApp();
             const server = http.createServer(app);
 
             server.listen(portNum, bindAddress, () => {
                 this.log.info(`${kind} server listening on ${bindAddress}:${portNum}`);
-                // Only assign server reference AFTER successful listen
-                if (kind === 'admin') {
-                    this.adminServer = server;
-                } else {
-                    this.presentationServer = server;
-                }
+                this.presentationServer = server;
                 resolve(server);
             });
 
@@ -1834,560 +1518,6 @@ class FloorplanVisualizer extends utils.Adapter {
         }
     }
 
-    /**
-     * Build list of allowed Origins for CORS and CSRF protection.
-     * Includes localhost, 127.0.0.1, system hostname, and all local IPv4 addresses
-     * on the configured admin and presentation ports.
-     * @returns {string[]}
-     */
-    getAllowedOrigins() {
-        const adminPort = this.config.adminPort || 8083;
-        const presentationPort = this.config.presentationPort || 8084;
-        const ports = [adminPort, presentationPort];
-        const origins = [];
-
-        // Always allow localhost and 127.0.0.1
-        for (const port of ports) {
-            origins.push(`http://localhost:${port}`);
-            origins.push(`http://127.0.0.1:${port}`);
-        }
-
-        // Allow explicitly configured bind address
-        const bind = this.config.bind || '0.0.0.0';
-        if (bind && bind !== '0.0.0.0' && bind !== '::') {
-            for (const port of ports) {
-                origins.push(`http://${bind}:${port}`);
-            }
-        }
-
-        // Allow system hostname
-        try {
-            const host = os.hostname();
-            if (host && host !== 'localhost') {
-                for (const port of ports) {
-                    origins.push(`http://${host}:${port}`);
-                }
-            }
-        } catch {
-            // ignore
-        }
-
-        // Allow all local IPv4 addresses
-        try {
-            const interfaces = os.networkInterfaces() || {};
-            for (const iface of Object.values(interfaces)) {
-                if (!iface) continue;
-                for (const addr of iface) {
-                    if (addr && addr.family === 'IPv4' && !addr.internal) {
-                        for (const port of ports) {
-                            origins.push(`http://${addr.address}:${port}`);
-                        }
-                    }
-                }
-            }
-        } catch {
-            // ignore
-        }
-
-        return origins;
-    }
-
-    /**
-     * Clean up expired auth codes
-     */
-    cleanupAuthCodes() {
-        const now = Date.now();
-        for (const [code, record] of this.authCodes.entries()) {
-            if (record.used || record.expires < now) {
-                this.authCodes.delete(code);
-            }
-        }
-    }
-
-    /**
-     * Build Express application for admin interface (full access with auth)
-     * @returns {express.Application}
-     */
-    buildAdminApp() {
-        const app = express();
-        const self = this;
-
-        // CORS middleware - restrict to same origin in production
-        app.use((req, res, next) => {
-            const origin = req.headers.origin;
-            const allowedOrigins = self.getAllowedOrigins();
-            if (origin && allowedOrigins.includes(origin)) {
-                res.header('Access-Control-Allow-Origin', origin);
-            }
-            res.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-            res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-            res.header('Access-Control-Allow-Credentials', 'true');
-            if (req.method === 'OPTIONS') return res.sendStatus(200);
-            next();
-        });
-
-        // Session middleware for admin authentication
-        app.use(cookieParser());
-        // Determine if we're in production (HTTPS) - check for X-Forwarded-Proto header or direct HTTPS
-        const isProduction = this.config.secure === true || process.env.NODE_ENV === 'production';
-        app.use(session({
-            secret: this.sessionSecret,
-            resave: false,
-            saveUninitialized: false,
-            cookie: {
-                httpOnly: true,
-                secure: isProduction, // Secure cookies only in production (HTTPS)
-                sameSite: 'strict', // Strict CSRF protection
-                maxAge: 24 * 60 * 60 * 1000 // 24 hours
-            }
-        }));
-
-        // Origin validation middleware for unsafe methods (CSRF protection)
-        app.use((req, res, next) => {
-            // Only validate Origin for unsafe methods
-            if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
-                const origin = req.headers.origin;
-                const allowedOrigins = self.getAllowedOrigins();
-
-                // If Origin header is present, it must be in allowed list
-                // If Origin is missing, we allow it (for direct API calls) but SameSite=strict cookie will protect
-                if (origin && !allowedOrigins.includes(origin)) {
-                    this.log.warn(`Invalid Origin header from ${req.ip}: ${origin} for ${req.method} ${req.path}`);
-                    return res.status(403).json({ error: 'Invalid Origin' });
-                }
-            }
-            next();
-        });
-
-        // Version endpoint (public)
-        app.get('/api/version', (req, res) => {
-            res.json({ version: this.version });
-        });
-
-        // Login endpoint with rate limiting
-        app.post('/api/login', express.json(), (req, res) => {
-            const ip = req.ip;
-            
-            // Check rate limiting
-            if (self.isLoginRateLimited(ip)) {
-                return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
-            }
-            
-            const { token } = req.body;
-            const success = token && token === this.adminApiToken;
-            
-            // Record attempt (will be cleaned up on success)
-            self.recordLoginAttempt(ip, success);
-            
-            if (!success) {
-                // Return same error for invalid token to prevent token enumeration
-                return res.status(401).json({ error: 'Invalid token' });
-            }
-            
-            // Regenerate session to prevent session fixation
-            req.session.regenerate((err) => {
-                if (err) {
-                    this.log.error(`Session regeneration failed: ${err.message}`);
-                    return res.status(500).json({ error: 'Login failed' });
-                }
-                req.session.authenticated = true;
-                // Don't store admin token in session - use session authentication flag only
-                req.session.authenticated = true;
-                res.json({ success: true });
-            });
-        });
-
-        // Logout endpoint
-        app.post('/api/logout', (req, res) => {
-            req.session.destroy((err) => {
-                if (err) {
-                    return res.status(500).json({ error: 'Logout failed' });
-                }
-                res.clearCookie('connect.sid');
-                res.json({ success: true });
-            });
-        });
-
-        // Session check endpoint
-        app.get('/api/session', (req, res) => {
-            if (req.session.authenticated) {
-                res.json({ authenticated: true });
-            } else {
-                res.status(401).json({ authenticated: false });
-            }
-        });
-
-        // Auth code exchange endpoint - exchanges a one-time code for an authenticated session
-        // Codes can only be created via sendTo message from ioBroker Admin (system.adapter.admin.N)
-        // This endpoint does NOT generate codes - it only validates and consumes them
-        app.post('/api/auth/code', express.json(), (req, res) => {
-            const origin = req.headers.origin;
-            const allowedOrigins = self.getAllowedOrigins();
-            // If Origin header is present, it must be in allowed list
-            if (origin && !allowedOrigins.includes(origin)) {
-                return res.status(403).json({ error: 'Invalid Origin' });
-            }
-            const { code } = req.body;
-            if (!code || typeof code !== 'string') {
-                return res.status(400).json({ error: 'Invalid code' });
-            }
-            const record = self.authCodes.get(code);
-            if (!record || record.used || record.expires < Date.now()) {
-                return res.status(401).json({ error: 'Invalid or expired code' });
-            }
-            // Mark as used and remove
-            record.used = true;
-            self.authCodes.delete(code);
-            // Create authenticated session
-            req.session.regenerate((err) => {
-                if (err) {
-                    this.log.error(`Session regeneration failed: ${err.message}`);
-                    return res.status(500).json({ error: 'Session creation failed' });
-                }
-                req.session.authenticated = true;
-                res.json({ success: true });
-            });
-        });
-
-        // Admin auth required for all other endpoints
-        app.use('/api', self.requireAdminAuth.bind(self));
-
-        // Upload endpoint (admin only) — separate JSON body parser with increased limit.
-        // Base64 encoding increases binary size by ~33%, so a 10 MiB file needs ~14 MB JSON body.
-        // Use a dedicated parser with higher limit only for /api/upload; other JSON API routes keep 10 MB.
-        const UPLOAD_JSON_BODY_LIMIT = '15mb';
-        app.post('/api/upload', express.json({ limit: UPLOAD_JSON_BODY_LIMIT }), express.urlencoded({ extended: true, limit: UPLOAD_JSON_BODY_LIMIT }), async (req, res) => {
-            try {
-                const { filename, base64Data } = req.body;
-                if (!filename || !base64Data) {
-                    return res.status(400).json({ error: 'Missing filename or base64Data' });
-                }
-                // Sanitize filename - prevent path traversal
-                const safeName = String(filename).replace(/[^a-zA-Z0-9._-]/g, '');
-                if (safeName !== filename) {
-                    return res.status(400).json({ error: 'Invalid filename' });
-                }
-                // Validate base64 data
-                const base64Part = String(base64Data).split(';base64,').pop();
-                if (!/^[A-Za-z0-9+/=]+$/.test(base64Part)) {
-                    return res.status(400).json({ error: 'Invalid base64 data' });
-                }
-                const data = Buffer.from(base64Part, 'base64');
-                // Limit file size to 10 MiB
-                if (data.length > 10 * 1024 * 1024) {
-                    return res.status(400).json({ error: 'File too large (max 10MB)' });
-                }
-
-                // Validate file content (MIME type and signature)
-                const mimeValidation = self.validateFileContent(data, safeName);
-                if (!mimeValidation.valid) {
-                    return res.status(400).json({ error: mimeValidation.error });
-                }
-
-                const filePath = path.join(self.uploadDir, safeName);
-
-                // Check for SVG content and sanitize if needed
-                let contentToWrite;
-                if (mimeValidation.mimeType === 'image/svg+xml') {
-                    const sanitizedSvg = sanitizeSvgContent(data.toString('utf8'));
-                    if (!sanitizedSvg.valid) {
-                        return res.status(400).json({ error: sanitizedSvg.error });
-                    }
-                    contentToWrite = sanitizedSvg.content;
-                } else {
-                    // For binary files (PNG, JPEG), use validated data
-                    contentToWrite = data;
-                }
-
-                // Check symlink safety before writing
-                if (!self.isPathSafeFromSymlinks(filePath)) {
-                    return res.status(400).json({ error: 'Invalid file path (symlink detected)' });
-                }
-
-                // Atomic write with overwrite protection
-                try {
-                    await self.writeFileAtomic(filePath, contentToWrite);
-                } catch (e) {
-                    if (e.message === 'File already exists') {
-                        return res.status(409).json({ error: 'File already exists' });
-                    }
-                    throw e;
-                }
-
-                res.json({ success: true, url: '/uploads/' + safeName });
-            } catch (e) {
-                self.log.error(`Upload error: ${e.message}`);
-                res.status(500).json({ error: 'Upload failed' });
-            }
-        });
-
-        // Body parsers with size limits for all other JSON API routes (10 MB)
-        app.use(express.json({ limit: '10mb' }));
-        app.use(express.urlencoded({ extended: true, limit: '10mb' }));
-
-        // Icon proxy endpoint
-        const iconHandler = (req, res) => {
-            let name = path.basename(req.params.name);
-            if (!/\.(png|svg)$/i.test(name)) name += '.png';
-
-            res.setHeader('Cache-Control', 'no-cache');
-
-            if (self.iconsDir) {
-                const filePath = path.join(self.iconsDir, name);
-                if (fs.existsSync(filePath)) {
-                    res.setHeader('Content-Type', name.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
-                    fs.createReadStream(filePath).pipe(res);
-                } else {
-                    res.status(404).send('Not found');
-                }
-            } else {
-                http.get(`http://${self.webHost}:${self.webPort}/icons-mfd-png/${name}`, (r) => {
-                    res.setHeader('Content-Type', r.headers['content-type'] || 'image/png');
-                    res.status(r.statusCode);
-                    r.pipe(res);
-                }).on('error', () => res.status(500).send('Proxy error'));
-            }
-        };
-        app.get('/icons-mfd-png/:name', iconHandler);
-
-        // Static file serving - authenticated access only
-        app.use('/uploads', self.requireAdminAuth.bind(self), express.static(this.uploadDir, { maxAge: 0 }));
-        app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
-
-        // Favicon
-        app.get('/favicon.ico', (req, res) => res.status(204).end());
-
-        // Config GET (admin only)
-        app.get('/api/config', async (req, res) => {
-            try {
-                const state = await this.getStateAsync('config');
-                res.json(state && state.val ? JSON.parse(state.val) : { floors: [] });
-            } catch (e) {
-                self.log.error(`Config GET error: ${e.message}`);
-                res.status(500).json({ floors: [] });
-            }
-        });
-
-        // Config POST (admin only)
-        app.post('/api/config', async (req, res) => {
-            try {
-                // Validate and sanitize config before saving
-                const validation = validateConfig(req.body);
-                if (!validation.isValid()) {
-                    return res.status(400).json({ 
-                        error: 'Invalid configuration', 
-                        details: validation.errors 
-                    });
-                }
-                const sanitized = sanitizeConfig(req.body);
-
-                // Build allowlist from new config BEFORE saving
-                // This ensures we can rollback if allowlist building fails
-                const newAllowlist = self.buildAllowlistFromConfig(sanitized);
-
-                // Save config
-                await this.setStateAsync('config', { val: JSON.stringify(sanitized), ack: true });
-
-                // Apply new allowlist atomically (only after successful save)
-                self.applyAllowlist(newAllowlist);
-
-                // Update currentConfig reference
-                self.currentConfig = sanitized;
-
-                res.json({ success: true });
-            } catch (e) {
-                self.log.error(`Config POST error: ${e.message}`);
-                res.status(500).json({ error: 'Save failed' });
-            }
-        });
-
-        // State GET (admin only - can read any state)
-        app.get('/api/state/:id(*)', async (req, res) => {
-            try {
-                const state = await this.getForeignStateAsync(req.params.id);
-                res.json({ val: state ? state.val : null });
-            } catch (e) {
-                res.status(500).json({ error: e.message });
-            }
-        });
-
-        // State POST (admin only - can write any state with validation)
-        app.post('/api/state/:id(*)', async (req, res) => {
-            try {
-                const { val } = req.body;
-                const result = await this.safeSetState(req.params.id, val, false);
-                if (!result.success) {
-                    return res.status(400).json({ error: result.error });
-                }
-                res.json({ success: true });
-            } catch (e) {
-                res.status(500).json({ error: e.message });
-            }
-        });
-
-        // Get all ioBroker objects (admin only)
-        app.get('/api/iobroker/objects', async (req, res) => {
-            try {
-                // Parse query parameters for filtering and pagination
-                const query = req.query.q || '';
-                const role = req.query.role || '';
-                const type = req.query.type || '';
-                const limit = Math.min(parseInt(req.query.limit, 10) || 1000, 5000);
-                const offset = parseInt(req.query.offset, 10) || 0;
-
-                // Check cache first
-                const now = Date.now();
-                if (self.objectsCache && self.objectsCache.timestamp && (now - self.objectsCache.timestamp) < 30000) {
-                    // Cache valid for 30 seconds
-                    let cachedResults = self.objectsCache.data;
-                    
-                    // Apply filters to cached data
-                    if (query) {
-                        const q = query.toLowerCase();
-                        cachedResults = cachedResults.filter(obj => 
-                            obj.id.toLowerCase().includes(q) || 
-                            obj.name.toLowerCase().includes(q)
-                        );
-                    }
-                    if (role) {
-                        cachedResults = cachedResults.filter(obj => obj.role === role);
-                    }
-                    if (type) {
-                        cachedResults = cachedResults.filter(obj => obj.type === type);
-                    }
-                    
-                    const total = cachedResults.length;
-                    const paginated = cachedResults.slice(offset, offset + limit);
-                    
-                    return res.json({
-                        results: paginated,
-                        total,
-                        limit,
-                        offset,
-                        cached: true
-                    });
-                }
-
-                // Build cache
-                const [states, enums] = await Promise.all([
-                    this.getForeignObjectsAsync('*', 'state'),
-                    this.getForeignObjectsAsync('enum.*', 'enum').catch(() => ({}))
-                ]);
-
-                const rooms = [];
-                const functions = [];
-
-                for (const id in enums) {
-                    const e = enums[id];
-                    if (!e || !e.common) continue;
-                    const name = typeof e.common.name === 'object'
-                        ? (e.common.name.ru || e.common.name.en || e.common.name.de || id)
-                        : (e.common.name || id);
-                    const members = e.common.members || [];
-                    if (id.startsWith('enum.rooms.')) rooms.push({ members, name });
-                    else if (id.startsWith('enum.functions.')) functions.push({ members, name });
-                }
-
-                const match = (list, objId) =>
-                    list.filter(g => g.members.some(m => objId === m || objId.startsWith(m + '.')))
-                        .map(g => g.name)
-                        .join(', ');
-
-                const result = [];
-                for (const id in states) {
-                    const obj = states[id];
-                    if (obj && obj.common) {
-                        const name = typeof obj.common.name === 'object'
-                            ? (obj.common.name.ru || obj.common.name.en || obj.common.name.de || id)
-                            : (obj.common.name || id);
-                        result.push({
-                            id,
-                            name,
-                            role: obj.common.role || '',
-                            type: obj.common.type || '',
-                            room: match(rooms, id),
-                            func: match(functions, id)
-                        });
-                    }
-                }
-
-                result.sort((a, b) => a.id.localeCompare(b.id));
-                
-                // Cache the full result
-                self.objectsCache = {
-                    data: result,
-                    timestamp: now
-                };
-
-                // Apply filters
-                let filteredResults = result;
-                if (query) {
-                    const q = query.toLowerCase();
-                    filteredResults = filteredResults.filter(obj => 
-                        obj.id.toLowerCase().includes(q) || 
-                        obj.name.toLowerCase().includes(q)
-                    );
-                }
-                if (role) {
-                    filteredResults = filteredResults.filter(obj => obj.role === role);
-                }
-                if (type) {
-                    filteredResults = filteredResults.filter(obj => obj.type === type);
-                }
-
-                const total = filteredResults.length;
-                const paginated = filteredResults.slice(offset, offset + limit);
-
-                res.json({
-                    results: paginated,
-                    total,
-                    limit,
-                    offset,
-                    cached: false
-                });
-            } catch (e) {
-                self.log.error(`Objects API error: ${e.message}`);
-                res.status(500).json({ error: e.message });
-            }
-        });
-
-        // Get MFD icons list (admin only)
-        app.get('/api/iobroker/icons', async (req, res) => {
-            try {
-                let icons = [];
-                if (self.iconsDir) {
-                    icons = fs.readdirSync(self.iconsDir)
-                        .filter(f => f.endsWith('.png'))
-                        .map(f => f.replace(/\.png$/, ''))
-                        .sort();
-                }
-                res.json({ icons, count: icons.length, baseUrl: '/icons-mfd-png/' });
-            } catch (e) {
-                res.status(500).json({ icons: [], count: 0, baseUrl: '/icons-mfd-png/' });
-            }
-        });
-
-        // 404 handler
-        app.use((req, res) => res.status(404).json({ error: 'Not found' }));
-
-        // Error handler - don't leak stack traces
-        app.use((err, req, res, _next) => {
-            // Body-parser entity.too.large errors must return 413 Payload Too Large
-            if (err.type === 'entity.too.large') {
-                res.status(413).json({ error: 'Request entity too large' });
-                return;
-            }
-            self.log.error(`Admin API error: ${err.message}`);
-            res.status(500).json({ error: 'Internal server error' });
-        });
-
-        return app;
-    }
-
-    /**
-     * Build Express application for presentation interface (restricted access)
-     * @returns {express.Application}
-     */
     /**
      * Build public presentation config - returns only fields needed for presentation mode
      * Minimizes exposure of internal/sensitive configuration data
@@ -2825,15 +1955,35 @@ class FloorplanVisualizer extends utils.Adapter {
             await this.closeServer(this.presentationServer, 'presentation');
             this.presentationServer = null;
 
-            await this.closeServer(this.adminServer, 'admin');
-            this.adminServer = null;
-
             this.log.info('Adapter stopped');
             callback();
         } catch (e) {
             this.log.error(`Unload error: ${e.message}`);
             // Ensure callback is always called
             callback();
+        }
+    }
+
+    /**
+     * Upload editor static files to ioBroker file system so they are served by Web Adapter.
+     * Files are stored under iobroker-data/files/floorplan-visualizer.0/ and accessible at
+     * %web_protocol%://%ip%:%web_port%/floorplan-visualizer/editor.html
+     */
+    async uploadEditorFiles() {
+        const files = ['editor.html', 'editor.js'];
+        for (const fileName of files) {
+            try {
+                const filePath = path.join(__dirname, 'www', fileName);
+                if (!fs.existsSync(filePath)) {
+                    this.log.warn(`Editor file not found: ${filePath}`);
+                    continue;
+                }
+                const content = fs.readFileSync(filePath);
+                await this.writeFileAsync(fileName, content);
+                this.log.info(`Uploaded editor file: ${fileName}`);
+            } catch (e) {
+                this.log.error(`Failed to upload editor file ${fileName}: ${e.message}`);
+            }
         }
     }
 }

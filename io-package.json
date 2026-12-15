@@ -117,7 +117,12 @@
     "adminUI": {
       "config": "json"
     },
-    "localLink": "http://%ip%:%adminPort%/editor.html",
+    "localLinks": {
+      "editor": {
+        "link": "%web_protocol%://%ip%:%web_port%/floorplan-visualizer/editor.html",
+        "name": "Редактор этажей"
+      }
+    },
     "icon": "icon.svg",
     "readme": "https://github.com/yohohum/ioBroker.floorplan-visualizer/blob/master/README.md",
     "loglevel": "info",
@@ -128,18 +133,10 @@
 "native": {
     "adminPort": 8083,
     "presentationPort": 8084,
-    "bind": "0.0.0.0",
-    "adminApiToken": "",
-    "sessionSecret": ""
+    "bind": "0.0.0.0"
   },
-  "protectedNative": [
-    "adminApiToken",
-    "sessionSecret"
-  ],
-  "encryptedNative": [
-    "adminApiToken",
-    "sessionSecret"
-  ],
+  "protectedNative": [],
+  "encryptedNative": [],
   "objects": [],
   "states": []
 }

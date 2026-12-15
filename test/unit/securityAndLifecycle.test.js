@@ -2389,12 +2389,6 @@ describe('SVG Sanitizer Tests', function () {
 });
 
 describe('Production upload path uses shared SVG sanitizer', function () {
-    it('main.js imports sanitizeSvgContent from lib/svgSanitizer', function () {
-        const mainSource = fs.readFileSync(path.join(__dirname, '..', '..', 'main.js'), 'utf8');
-        assert.include(mainSource, 'require(\'./lib/svgSanitizer\')', 'main.js should import sanitizeSvgContent from lib/svgSanitizer');
-        assert.include(mainSource, 'sanitizeSvgContent(data.toString', 'production upload path should call sanitizeSvgContent');
-    });
-
     it('shared sanitizer is the single source of truth for production and tests', function () {
         const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="100" height="100" fill="red"/></svg>';
         const result = sanitizeSvgContent(svg);

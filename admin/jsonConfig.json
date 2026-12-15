@@ -27,11 +27,11 @@
           "description": "Port for the presentation mode (embedding in dashboards)"
         },
         {
-            "type": "text",
-            "name": "bind",
-            "label": "IP address",
-            "default": "0.0.0.0",
-            "description": "Network interface to bind (0.0.0.0 = all interfaces)"
+          "type": "text",
+          "name": "bind",
+          "label": "IP address",
+          "default": "0.0.0.0",
+          "description": "Network interface to bind (0.0.0.0 = all interfaces)"
         }
       ]
     }
