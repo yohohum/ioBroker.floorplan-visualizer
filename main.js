@@ -602,7 +602,7 @@ class FloorplanVisualizer extends utils.Adapter {
      */
     getAllowedOrigins() {
         const origins = [];
-        const webPort = this.webPort || 8082;
+        const webPort = this.getWebAdapterPort(this.getWebAdapterScheme());
         const presPort = (this.config && this.config.presentationPort) || 8084;
         const webScheme = this.getWebAdapterScheme();
         const presScheme = 'http';
@@ -618,8 +618,12 @@ class FloorplanVisualizer extends utils.Adapter {
         this.getLocalNetworkAddresses().forEach(h => hosts.add(h));
 
         // Web Adapter origins (editor is served here)
-        for (const host of hosts) {
-            origins.push(`${webScheme}://${host}:${webPort}`);
+        // If HTTPS is enabled but no secure port is configured, webPort will be
+        // null and no HTTPS origins are advertised (safe fallback).
+        if (webPort !== null) {
+            for (const host of hosts) {
+                origins.push(`${webScheme}://${host}:${webPort}`);
+            }
         }
 
         // Presentation server origins (HTTP only)
@@ -637,6 +641,26 @@ class FloorplanVisualizer extends utils.Adapter {
      */
     getWebAdapterScheme() {
         return this.webSecure ? 'https' : 'http';
+    }
+
+    /**
+     * Get the effective port for the Web Adapter based on the URL scheme.
+     * HTTP always uses webPort. HTTPS uses webSecurePort when the Web Adapter
+     * has HTTPS enabled and a secure port is configured. If HTTPS is enabled
+     * but no secure port is known, returns null so that no HTTPS origins are
+     * advertised (safe fallback instead of guessing the HTTP port).
+     * @param {'http'|'https'} scheme
+     * @returns {number|null}
+     */
+    getWebAdapterPort(scheme) {
+        if (scheme === 'https' && this.webSecure && this.webSecurePort) {
+            return this.webSecurePort;
+        }
+        if (scheme === 'https' && this.webSecure && !this.webSecurePort) {
+            // HTTPS enabled but no secure port configured: do not guess.
+            return null;
+        }
+        return this.webPort || 8082;
     }
 
     /**

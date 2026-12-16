@@ -133,22 +133,117 @@ describe('Presentation server CORS', function () {
             'Should include real LAN IP origin for presentation server');
     });
 
-    it('getAllowedOrigins() uses https scheme when Web Adapter is secure', function () {
+    it('getAllowedOrigins() uses https scheme and securePort when Web Adapter is secure', function () {
         const adapter = makeAdapter({}, {
             webHost: '192.168.1.200',
             webPort: 8082,
-            webSecure: true
+            webSecure: true,
+            webSecurePort: 8443
         });
         const origins = adapter.getAllowedOrigins();
-        assert.include(origins, 'https://192.168.1.200:8082',
-            'Should use https scheme for secure Web Adapter');
-        assert.include(origins, 'https://localhost:8082',
-            'Should use https scheme for localhost with secure Web Adapter');
+        assert.include(origins, 'https://192.168.1.200:8443',
+            'Should use https scheme with securePort for secure Web Adapter');
+        assert.include(origins, 'https://localhost:8443',
+            'Should use https scheme with securePort for localhost');
         // Presentation server is always HTTP
         assert.include(origins, 'http://192.168.1.200:8084',
             'Presentation server origin should use http scheme');
+        assert.notInclude(origins, 'https://192.168.1.200:8082',
+            'Should not include https on HTTP port when securePort is configured');
         assert.notInclude(origins, 'http://192.168.1.200:8082',
             'Should not include http origin when Web Adapter is secure');
+    });
+
+    it('getAllowedOrigins() does not advertise HTTPS origins when secure is enabled but no securePort', function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: true,
+            webSecurePort: null
+        });
+        const origins = adapter.getAllowedOrigins();
+        // No HTTPS origins should be advertised when securePort is unknown
+        const httpsOrigins = origins.filter(o => o.startsWith('https://'));
+        assert.equal(httpsOrigins.length, 0,
+            'Should not advertise HTTPS origins when securePort is not configured');
+        // HTTP origin should still NOT be present because scheme is https
+        assert.notInclude(origins, 'http://192.168.1.200:8082',
+            'Should not include http origin when Web Adapter is secure');
+        // Presentation server origins should still be present
+        assert.include(origins, 'http://192.168.1.200:8084',
+            'Presentation server origins should still be present');
+    });
+
+    it('getAllowedOrigins() uses HTTP port 8082 when Web Adapter is not secure even if securePort is set', function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: false,
+            webSecurePort: 8443
+        });
+        const origins = adapter.getAllowedOrigins();
+        assert.include(origins, 'http://192.168.1.200:8082',
+            'Should use HTTP port 8082 when Web Adapter is not secure');
+        assert.notInclude(origins, 'https://192.168.1.200:8443',
+            'Should not include HTTPS origin when Web Adapter is not secure');
+    });
+
+    it('getAllowedOrigins() does not treat HTTPS origin on HTTP port as allowed when securePort differs', function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: true,
+            webSecurePort: 8443
+        });
+        const origins = adapter.getAllowedOrigins();
+        // HTTPS on port 8082 (the HTTP port) should NOT be in origins
+        assert.notInclude(origins, 'https://192.168.1.200:8082',
+            'HTTPS origin on HTTP port should not be allowed when securePort is 8443');
+        // Only HTTPS on securePort 8443 should be allowed
+        assert.include(origins, 'https://192.168.1.200:8443',
+            'HTTPS origin should use securePort 8443');
+    });
+
+    it('GET /api/version with HTTPS LAN IP Origin on securePort returns CORS-Allow-Origin header', async function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: true,
+            webSecurePort: 8443
+        });
+        const { server, port } = await startApp(adapter);
+        try {
+            const res = await request(port, {
+                path: '/api/version',
+                headers: { Origin: 'https://192.168.1.200:8443' }
+            });
+            assert.equal(res.status, 200, 'HTTPS LAN IP Origin request should return 200');
+            assert.equal(res.headers['access-control-allow-origin'], 'https://192.168.1.200:8443',
+                'Should echo HTTPS LAN IP Origin on securePort in Access-Control-Allow-Origin');
+        } finally {
+            server.close();
+        }
+    });
+
+    it('GET /api/version with HTTPS Origin on wrong port (8082) does not get CORS-Allow-Origin header', async function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: true,
+            webSecurePort: 8443
+        });
+        const { server, port } = await startApp(adapter);
+        try {
+            const res = await request(port, {
+                path: '/api/version',
+                headers: { Origin: 'https://192.168.1.200:8082' }
+            });
+            assert.equal(res.status, 200, 'HTTPS Origin on wrong port request should return 200');
+            assert.isUndefined(res.headers['access-control-allow-origin'],
+                'HTTPS Origin on HTTP port should not get Access-Control-Allow-Origin header');
+        } finally {
+            server.close();
+        }
     });
 
     it('GET /api/version without Origin returns 200', async function () {
@@ -197,21 +292,22 @@ describe('Presentation server CORS', function () {
         }
     });
 
-    it('GET /api/version with https LAN IP Origin returns CORS-Allow-Origin header', async function () {
+    it('GET /api/version with https LAN IP Origin on securePort returns CORS-Allow-Origin header', async function () {
         const adapter = makeAdapter({}, {
             webHost: '192.168.1.200',
             webPort: 8082,
-            webSecure: true
+            webSecure: true,
+            webSecurePort: 8443
         });
         const { server, port } = await startApp(adapter);
         try {
             const res = await request(port, {
                 path: '/api/version',
-                headers: { Origin: 'https://192.168.1.200:8082' }
+                headers: { Origin: 'https://192.168.1.200:8443' }
             });
             assert.equal(res.status, 200, 'HTTPS LAN IP Origin request should return 200');
-            assert.equal(res.headers['access-control-allow-origin'], 'https://192.168.1.200:8082',
-                'Should echo HTTPS LAN IP Origin in Access-Control-Allow-Origin');
+            assert.equal(res.headers['access-control-allow-origin'], 'https://192.168.1.200:8443',
+                'Should echo HTTPS LAN IP Origin on securePort in Access-Control-Allow-Origin');
         } finally {
             server.close();
         }
