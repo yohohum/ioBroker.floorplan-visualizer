@@ -899,6 +899,7 @@ describe('SVG Sanitizer Tests', function () {
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid, 'SVG with BOM should be accepted');
             assert.include(result.content, '<path');
+            assert.isFalse(result.content.startsWith('\uFEFF'), 'result content should not start with BOM');
         });
 
         it('should accept SVG with grouped elements', function () {
