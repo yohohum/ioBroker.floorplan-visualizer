@@ -127,6 +127,9 @@ class FloorplanVisualizer extends utils.Adapter {
             // Ensure config state exists and is valid
             await this.ensureConfigState();
 
+            // Subscribe to config state changes so allowlist is rebuilt when config changes
+            this.subscribeStates('config');
+
             // Initialize directories
             this.uploadDir = this.getUploadDir();
             this.iconsDir = this.findIconsDir();
