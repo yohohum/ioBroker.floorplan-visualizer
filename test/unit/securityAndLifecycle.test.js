@@ -2418,6 +2418,68 @@ describe('SVG Sanitizer Tests', function () {
             assert.isTrue(result.valid);
             assertAttrRemoved(result, 'fill');
         });
+
+        // --- Regression: end-of-value with trailing CSS whitespace / comments ---
+
+        it('should preserve plain value with trailing space', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red "/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'red ');
+        });
+
+        it('should preserve plain value with trailing tab', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\t"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'red\t');
+        });
+
+        it('should preserve plain value with trailing CR', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\r"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'red\r');
+        });
+
+        it('should preserve plain value with trailing LF', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\n"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'red\n');
+        });
+
+        it('should preserve local url with trailing space', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad) "/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'url(#grad) ');
+        });
+
+        it('should preserve local url with trailing CSS comment', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad) /* comment */"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'url(#grad) /* comment */');
+        });
+
+        it('should remove external url with trailing space', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil.com/a.svg) "/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove external url after local url with trailing spaces', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#local) url(https://evil.com/a.svg) "/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should not treat unterminated CSS comment as safe at end of value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad) /* unclosed"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should not treat unclosed url( as safe at end of value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil.com"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
     });
 
     describe('XML Processing Instructions removal', function () {
