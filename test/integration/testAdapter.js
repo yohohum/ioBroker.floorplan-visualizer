@@ -342,6 +342,20 @@ tests.integration(adapterDir, {
                 const presPort = 8084;
                 const stateId = 'test.write.state';
 
+                // Create the state object first (safeSetState requires it via getForeignObjectAsync)
+                await harness.objects.setObjectAsync(stateId, {
+                    type: 'state',
+                    common: {
+                        name: 'Test Write State',
+                        type: 'string',
+                        role: 'value',
+                        read: true,
+                        write: true,
+                        desc: 'State used for presentation write test'
+                    },
+                    native: {}
+                });
+
                 await harness.states.setStateAsync(stateId, { val: 'test', ack: true });
 
                 // Set up config with the state in a device
@@ -385,13 +399,34 @@ tests.integration(adapterDir, {
                 });
 
                 await harness.states.setStateAsync('floorplan-visualizer.0.config', { val: JSON.stringify(config), ack: true });
-                await new Promise(resolve => setTimeout(resolve, 1000));
+
+                // Wait for allowlist to take effect: poll GET /api/state until it returns 200
+                let allowlistReady = false;
+                const startTime = Date.now();
+                while (Date.now() - startTime < 30000) {
+                    try {
+                        const checkResp = await axios.get(`http://127.0.0.1:${presPort}/api/state/${stateId}`, { timeout: 5000 });
+                        if (checkResp.status === 200) {
+                            allowlistReady = true;
+                            break;
+                        }
+                    } catch (e) {
+                        // Ignore, keep polling
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                }
+                if (!allowlistReady) {
+                    throw new Error(`Allowlist did not include ${stateId} within 30 seconds`);
+                }
 
                 const serverReady = await waitForServer(presPort, 30000);
                 assert.isTrue(serverReady, 'Presentation server should be ready');
 
                 const response = await axios.post(`http://127.0.0.1:${presPort}/api/state/${stateId}`,
                     { val: 'new' }, { timeout: 5000 });
+                if (response.status !== 200) {
+                    throw new Error(`Write failed with HTTP ${response.status}: ${JSON.stringify(response.data)}`);
+                }
                 assert.equal(response.status, 200, 'Should allow writing allowlisted state');
                 assert.equal(response.data.success, true, 'Should return success');
 
