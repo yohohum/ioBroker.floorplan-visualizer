@@ -194,7 +194,10 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 // Editor is served by Web Adapter via common.localLinks, not by this adapter.
-                const response = await axios.get('http://127.0.0.1:8084/editor.html', { timeout: 5000 });
+                const response = await axios.get('http://127.0.0.1:8084/editor.html', {
+                    timeout: 5000,
+                    validateStatus: () => true
+                });
                 assert.equal(response.status, 404, 'editor.html should NOT be served by presentation server');
             });
 
@@ -203,7 +206,10 @@ tests.integration(adapterDir, {
                 const presReady = await waitForServer(8084, 30000);
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
-                const response = await axios.get('http://127.0.0.1:8084/editor.js', { timeout: 5000 });
+                const response = await axios.get('http://127.0.0.1:8084/editor.js', {
+                    timeout: 5000,
+                    validateStatus: () => true
+                });
                 assert.equal(response.status, 404, 'editor.js should NOT be served by presentation server');
             });
 
