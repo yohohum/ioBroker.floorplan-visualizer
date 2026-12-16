@@ -135,6 +135,7 @@ function connectSocket() {
             socketReady = false;
             // Reject all pending requests that can no longer be delivered
             rejectPending(new Error('Socket disconnected'));
+            reject(new Error('Socket disconnected'));
             showDebug('Соединение с ioBroker потеряно');
         });
 
@@ -291,11 +292,11 @@ async function socketReadDir(adapter, dirName) {
 function initAutoAuth() {
     connectSocket();
     checkAuth().then(function(auth) {
-        if (auth) {
-            loadConfig();
-        } else {
+        if (!auth) {
             showDebug('Авторизуйтесь через ioBroker Web Adapter');
         }
+        ensureConfig();
+        renderFloorWorkspace();
     });
 }
 

@@ -84,11 +84,19 @@ window.__exposed = {
     socketCall: socketCall,
     connectSocket: connectSocket,
     checkAuth: checkAuth,
+    initAutoAuth: initAutoAuth,
+    loadConfig: loadConfig,
+    renderFloorWorkspace: renderFloorWorkspace,
+    ensureConfig: ensureConfig,
+    showDebug: showDebug,
     get ready() { return socketReady; },
     get state() { return connectionState; },
     get session() { return socketSession; },
     get pendingCount() { return pendingRequests.length; },
 };
+window.__debugMessages = [];
+window.__originalShowDebug = showDebug;
+showDebug = function(m) { window.__debugMessages.push(m); window.__originalShowDebug(m); }
 `;
     vm.runInNewContext(harness, sandbox);
 
@@ -309,5 +317,78 @@ describe('editor.js - socketCall() behavior', function () {
         second[1](null, { val: '1' });
         const res = await p2;
         assert.deepStrictEqual(res, { val: '1' });
+    });
+});
+
+describe('editor.js - initAutoAuth() behavior', function () {
+    this.timeout(5000);
+
+    afterEach(function () {
+        sinon.restore();
+    });
+
+    it('initAutoAuth triggers connectSocket and enters connecting state', function () {
+        const { sandbox } = createSandbox();
+        sandbox.initAutoAuth();
+        assert.strictEqual(sandbox.__exposed.state, 'connecting');
+        assert.strictEqual(sandbox.__exposed.ready, false);
+    });
+
+    it('initAutoAuth with successful auth renders floor workspace', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
+        assert.notStrictEqual(fwInnerHTML, '',
+            'renderFloorWorkspace should populate fw innerHTML after successful auth');
+    });
+
+    it('initAutoAuth with failed auth still renders workspace', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(false);
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
+        assert.notStrictEqual(fwInnerHTML, '',
+            'renderFloorWorkspace should populate fw even on auth failure');
+
+        assert.include(sandbox.__debugMessages, 'Авторизуйтесь через ioBroker Web Adapter',
+            'debug message should be shown on auth failure');
+    });
+
+    it('initAutoAuth with disconnect before auth resolves checkAuth', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        socket.emit('disconnect');
+
+        const authResult = await sandbox.checkAuth();
+        assert.strictEqual(authResult, false);
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected');
+    });
+
+    it('initAutoAuth renders workspace after disconnect before auth', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
+        assert.notStrictEqual(fwInnerHTML, '',
+            'renderFloorWorkspace should populate fw even on disconnect before auth');
     });
 });
