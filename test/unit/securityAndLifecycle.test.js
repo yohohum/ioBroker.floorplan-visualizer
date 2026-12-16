@@ -1300,6 +1300,158 @@ describe('SVG Sanitizer Tests', function () {
         });
     });
 
+    describe('feTurbulence parameter validation', function () {
+        function assertAttrKept(result, tagName, attrName, expectedValue) {
+            assert.isTrue(result.valid, 'sanitizeSvgContent should return valid');
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName(tagName)[0];
+            assert.isNotNull(el, tagName + ' element should exist in sanitized result');
+            assert.isTrue(el.hasAttribute(attrName), attrName + ' attribute should be kept');
+            if (expectedValue !== undefined) {
+                assert.equal(el.getAttribute(attrName), expectedValue, attrName + ' should equal ' + expectedValue);
+            }
+        }
+
+        function assertAttrRemoved(result, tagName, attrName) {
+            assert.isTrue(result.valid, 'sanitizeSvgContent should return valid');
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName(tagName)[0];
+            assert.isNotNull(el, tagName + ' element should exist in sanitized result');
+            assert.isFalse(el.hasAttribute(attrName), attrName + ' attribute should be removed');
+        }
+
+        // --- Positive: valid feTurbulence parameters preserved ---
+
+        it('should accept valid numOctaves', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="5"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'numOctaves', '5');
+        });
+
+        it('should accept numOctaves at min boundary 1', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'numOctaves', '1');
+        });
+
+        it('should accept numOctaves at max boundary 128', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="128"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'numOctaves', '128');
+        });
+
+        it('should accept single baseFrequency value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05');
+        });
+
+        it('should accept two baseFrequency values', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.01 0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.01 0.1');
+        });
+
+        it('should accept baseFrequency at max boundary 64', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="64 64"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '64 64');
+        });
+
+        it('should accept feTurbulence with both valid numOctaves and baseFrequency', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="8" baseFrequency="0.02 0.05"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'numOctaves', '8');
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.02 0.05');
+        });
+
+        // --- Negative: invalid numOctaves removed ---
+
+        it('should remove numOctaves of 0', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="0"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove numOctaves of 129', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="129"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove negative numOctaves', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="-3"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove non-integer numOctaves', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="3.5"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove NaN numOctaves', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="abc"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove Infinity numOctaves', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="Infinity"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        // --- Negative: invalid baseFrequency removed ---
+
+        it('should remove baseFrequency below 0', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="-0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency above 64', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="65"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with NaN component', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="abc 0.05"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with Infinity component', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05 Infinity"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with three components', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.01 0.02 0.03"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove empty baseFrequency', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="   "/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should preserve element when invalid attribute is removed', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="999"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName('feTurbulence')[0];
+            assert.isNotNull(el, 'feTurbulence element should exist');
+            assert.isFalse(el.hasAttribute('numOctaves'), 'numOctaves attribute should be removed');
+        });
+    });
+
     describe('SVG element namespace enforcement', function () {
         const SVG_NS = 'http://www.w3.org/2000/svg';
 
