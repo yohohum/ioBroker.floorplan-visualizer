@@ -2480,6 +2480,56 @@ describe('SVG Sanitizer Tests', function () {
             const result = sanitizeSvgContent(svg);
             assertAttrRemoved(result, 'fill');
         });
+
+        // --- Regression: form feed as trailing CSS whitespace ---
+
+        it('should preserve plain value with trailing form feed', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\f"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'red\f');
+        });
+
+        it('should preserve local url with trailing form feed', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad)\f"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'fill', 'url(#grad)\f');
+        });
+
+        // --- Regression: external URL followed by trailing CSS comment ---
+
+        it('should remove external url with trailing CSS comment', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://evil.example/a.svg) /* trailing comment */"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        // --- Regression: CSS-escaped url() with trailing space/comment ---
+
+        it('should remove CSS-escaped external url with trailing space', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://evil.example/a.svg) "/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove CSS-escaped external url with trailing CSS comment', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://evil.example/a.svg) /* comment */"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        // --- Regression: multiple URLs, external not last or followed by comment ---
+
+        it('should remove external url after local url with trailing space', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#local) u\\72l(https://evil.com/a.svg) "/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
+
+        it('should remove CSS-escaped external url before local url with trailing comment', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="u\\72l(https://evil.com/a.svg) url(#local) /* comment */"/></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'fill');
+        });
     });
 
     describe('XML Processing Instructions removal', function () {
