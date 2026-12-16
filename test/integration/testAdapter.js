@@ -166,22 +166,14 @@ tests.integration(adapterDir, {
                 }
             });
 
-            it('should start adapter without errors and initialize both servers', async function () {
+            it('should start adapter without errors and initialize presentation server', async function () {
                 this.timeout(10000);
                 const axios = require('axios');
 
-                const adminReady = await waitForServer(8083, 30000);
-                assert.isTrue(adminReady, 'Admin server should be ready on port 8083');
-
+                // Editor is served by Web Adapter (ioBroker standard), not by this adapter.
+                // This adapter only starts the presentation server on presentationPort (8084).
                 const presReady = await waitForServer(8084, 30000);
                 assert.isTrue(presReady, 'Presentation server should be ready on port 8084');
-
-                // Admin and presentation are separate server instances
-                assert.notStrictEqual(8083, 8084);
-
-                const adminVersion = await axios.get('http://127.0.0.1:8083/api/version', { timeout: 5000 });
-                assert.equal(adminVersion.status, 200);
-                assert.exists(adminVersion.data.version);
 
                 const presVersion = await axios.get('http://127.0.0.1:8084/api/version', { timeout: 5000 });
                 assert.equal(presVersion.status, 200);

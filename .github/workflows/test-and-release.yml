@@ -68,7 +68,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run adapter tests
+      - name: Run unit tests (separate, visible step)
+        run: timeout 600 npm run test:unit -- --reporter spec
+
+      - name: Run adapter tests via ioBroker testing action (unit + integration)
         uses: ioBroker/testing-action-adapter@v1
         with:
           os: ${{ matrix.os }}
