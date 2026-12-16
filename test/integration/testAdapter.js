@@ -344,29 +344,46 @@ tests.integration(adapterDir, {
 
                 await harness.states.setStateAsync(stateId, { val: 'test', ack: true });
 
+                // Set up config with the state in a device
                 const configState = await harness.states.getStateAsync('floorplan-visualizer.0.config');
                 const config = configState ? JSON.parse(configState.val) : { floors: [] };
+
+                // Ensure there is at least one floor
+                let floor;
                 if (!config.floors.length) {
-                    config.floors.push({
+                    floor = {
                         id: 'test_floor',
                         name: 'Test Floor',
                         slug: 'test_floor',
                         image: '',
                         guides: [],
-                        layers: [{
-                            id: 'test_layer',
-                            name: 'Test Layer',
-                            devices: [{
-                                id: 'test_device',
-                                name: 'Test Device',
-                                objType: 'switch',
-                                stateIds: [stateId],
-                                x: 50,
-                                y: 50
-                            }]
-                        }]
-                    });
+                        layers: []
+                    };
+                    config.floors.push(floor);
+                } else {
+                    floor = config.floors[0];
                 }
+
+                // Ensure there is at least one layer in the floor
+                if (!Array.isArray(floor.layers) || !floor.layers.length) {
+                    floor.layers = [{
+                        id: 'test_layer',
+                        name: 'Test Layer',
+                        devices: []
+                    }];
+                }
+                const layer = floor.layers[0];
+
+                // Add a test device with the allowlisted stateId (do not overwrite existing devices)
+                layer.devices.push({
+                    id: 'test_write_device',
+                    name: 'Test Write Device',
+                    objType: 'switch',
+                    stateIds: [stateId],
+                    x: 50,
+                    y: 50
+                });
+
                 await harness.states.setStateAsync('floorplan-visualizer.0.config', { val: JSON.stringify(config), ack: true });
                 await new Promise(resolve => setTimeout(resolve, 1000));
 
