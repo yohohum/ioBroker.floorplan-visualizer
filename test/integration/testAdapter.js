@@ -188,26 +188,34 @@ tests.integration(adapterDir, {
                 assert.exists(response.data.version);
             });
 
-            it('should serve editor.html via presentation server static middleware', async function () {
+            it('should NOT serve editor.html via presentation server', async function () {
                 this.timeout(10000);
                 const presReady = await waitForServer(8084, 30000);
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
+                // Editor is served by Web Adapter via common.localLinks, not by this adapter.
                 const response = await axios.get('http://127.0.0.1:8084/editor.html', { timeout: 5000 });
-                assert.equal(response.status, 200, 'editor.html should be served by presentation server');
-                assert.include(response.data, '<!doctype', 'editor.html should contain HTML');
-                assert.include(response.data, 'editor.js', 'editor.html should reference editor.js');
+                assert.equal(response.status, 404, 'editor.html should NOT be served by presentation server');
             });
 
-            it('should serve editor.js via presentation server static middleware', async function () {
+            it('should NOT serve editor.js via presentation server', async function () {
                 this.timeout(10000);
                 const presReady = await waitForServer(8084, 30000);
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const response = await axios.get('http://127.0.0.1:8084/editor.js', { timeout: 5000 });
-                assert.equal(response.status, 200, 'editor.js should be served by presentation server');
-                assert.include(response.data, 'socketCall', 'editor.js should contain socketCall');
-                assert.include(response.data, 'io.connect', 'editor.js should use Socket.IO');
+                assert.equal(response.status, 404, 'editor.js should NOT be served by presentation server');
+            });
+
+            it('localLinks.editor should reference Web Adapter URL', async function () {
+                const adapterObj = await harness.objects.getObjectAsync('system.adapter.floorplan-visualizer.0');
+                assert.exists(adapterObj, 'Adapter object should exist');
+                assert.property(adapterObj.common, 'localLinks', 'common.localLinks should exist');
+                assert.property(adapterObj.common.localLinks, 'editor', 'common.localLinks.editor should exist');
+                assert.include(adapterObj.common.localLinks.editor.link, '%web_port%/floorplan-visualizer/editor.html',
+                    'localLinks.editor should point to Web Adapter editor URL');
+                assert.include(adapterObj.common.localLinks.editor.link, 'editor.html',
+                    'localLinks.editor should contain editor.html');
             });
 
             it('should NOT expose legacy Admin API on port 8083', async function () {

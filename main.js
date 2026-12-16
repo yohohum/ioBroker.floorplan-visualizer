@@ -1973,6 +1973,17 @@ class FloorplanVisualizer extends utils.Adapter {
             }
             next();
         }, express.static(self.uploadDir, { maxAge: 0 }));
+
+        // Editor files (editor.html, editor.js) are served by the ioBroker Web
+        // Adapter via common.localLinks, NOT by this presentation server.
+        // Explicitly block them here to keep the editor strictly separated
+        // from the presentation server architecture.
+        app.use((req, res, next) => {
+            if (req.path === '/editor.html' || req.path === '/editor.js') {
+                return res.status(404).send('Not found');
+            }
+            next();
+        });
         app.use(express.static(path.join(__dirname, 'www'), { maxAge: 0, fallthrough: true }));
 
         // Favicon
