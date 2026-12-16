@@ -1570,6 +1570,96 @@ describe('SVG Sanitizer Tests', function () {
             assert.isNotNull(el, 'feTurbulence element should exist');
             assert.isFalse(el.hasAttribute('numOctaves'), 'numOctaves attribute should be removed');
         });
+
+        // --- Positive: SVG whitespace (space, tab, CR, LF) accepted ---
+
+        it('should accept baseFrequency with space separator', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05 0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05 0.1');
+        });
+
+        it('should accept baseFrequency with tab separator', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\t0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05\t0.1');
+        });
+
+        it('should accept baseFrequency with CR separator', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\r0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05\r0.1');
+        });
+
+        it('should accept baseFrequency with LF separator', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\n0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05\n0.1');
+        });
+
+        it('should accept numOctaves surrounded by SVG whitespace', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves=" \t 5 \r\n"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName('feTurbulence')[0];
+            assert.isNotNull(el, 'feTurbulence element should exist');
+            assert.isTrue(el.hasAttribute('numOctaves'), 'numOctaves attribute should be kept');
+        });
+
+        // --- Negative: Unicode whitespace (NBSP, BOM, VT, FF) rejected ---
+
+        it('should remove baseFrequency with NBSP between components', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\u00A00.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with NBSP before value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="\u00A00.05"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with NBSP after value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\u00A0"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove numOctaves with NBSP around value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="\u00A05\u00A0"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove numOctaves with BOM before value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="\uFEFF5"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove numOctaves with vertical tab around value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="\u000B5\u000B"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove numOctaves with form feed around value', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="\u000C5\u000C"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should preserve element when invalid whitespace attribute is removed', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="5\u00A0"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assert.isTrue(result.valid);
+            const resultDoc = new DOMParser().parseFromString(result.content, 'image/svg+xml');
+            const el = resultDoc.getElementsByTagName('feTurbulence')[0];
+            assert.isNotNull(el, 'feTurbulence element should exist');
+            assert.isFalse(el.hasAttribute('numOctaves'), 'numOctaves attribute should be removed');
+        });
     });
 
     describe('SVG element namespace enforcement', function () {
