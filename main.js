@@ -577,6 +577,27 @@ class FloorplanVisualizer extends utils.Adapter {
     }
 
     /**
+     * Get list of allowed CORS origins for the presentation server.
+     * Includes the Web Adapter origin (where the editor is served via localLinks)
+     * and the presentation server origin itself.
+     * Handles both 127.0.0.1 and localhost hostnames.
+     * @returns {string[]}
+     */
+    getAllowedOrigins() {
+        const origins = [];
+        const host = this.webHost || '127.0.0.1';
+        const webPort = this.webPort || 8082;
+        const presPort = (this.config && this.config.presentationPort) || 8084;
+        // Web Adapter origin (editor is served here)
+        origins.push(`http://${host}:${webPort}`);
+        origins.push(`http://localhost:${webPort}`);
+        // Presentation server origin itself
+        origins.push(`http://${host}:${presPort}`);
+        origins.push(`http://localhost:${presPort}`);
+        return origins;
+    }
+
+    /**
      * Check if buffer contains SVG content (handles XML declaration and BOM)
      * @param {Buffer} data
      * @returns {boolean}
@@ -1781,15 +1802,21 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // CORS middleware - restrict to same origin
         app.use((req, res, next) => {
-            const origin = req.headers.origin;
-            const allowedOrigins = self.getAllowedOrigins();
-            if (origin && allowedOrigins.includes(origin)) {
-                res.header('Access-Control-Allow-Origin', origin);
+            try {
+                const origin = req.headers.origin;
+                const allowedOrigins = typeof self.getAllowedOrigins === 'function' ? self.getAllowedOrigins() : [];
+                if (origin && allowedOrigins.includes(origin)) {
+                    res.header('Access-Control-Allow-Origin', origin);
+                }
+                res.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+                res.header('Access-Control-Allow-Headers', 'Content-Type');
+                if (req.method === 'OPTIONS') return res.sendStatus(200);
+                next();
+            } catch (e) {
+                // CORS errors must not break regular requests to the presentation API
+                self.log.debug(`CORS middleware error: ${e.message}`);
+                next();
             }
-            res.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-            res.header('Access-Control-Allow-Headers', 'Content-Type');
-            if (req.method === 'OPTIONS') return res.sendStatus(200);
-            next();
         });
 
         // Body parser with size limit
