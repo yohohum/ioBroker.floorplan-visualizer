@@ -2484,13 +2484,13 @@ describe('SVG Sanitizer Tests', function () {
         // --- Regression: form feed as trailing CSS whitespace ---
 
         it('should preserve plain value with trailing form feed', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\f"/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red&#xC;"/></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrKept(result, 'fill', 'red\f');
         });
 
         it('should preserve local url with trailing form feed', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad)\f"/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(#grad)&#xC;"/></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrKept(result, 'fill', 'url(#grad)\f');
         });
