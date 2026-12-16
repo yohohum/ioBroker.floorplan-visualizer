@@ -1,0 +1,313 @@
+'use strict';
+
+const vm = require('vm');
+const fs = require('fs');
+const path = require('path');
+const EventEmitter = require('events');
+const sinon = require('sinon');
+const chai = require('chai');
+
+const assert = chai.assert;
+const EDITOR_PATH = path.join(__dirname, '..', '..', 'www', 'editor.js');
+const editorSrc = fs.readFileSync(EDITOR_PATH, 'utf8');
+
+const fakeEl = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    style: {},
+    files: [],
+    value: '',
+    innerHTML: '',
+    textContent: '',
+    classList: { add: () => {}, remove: () => {}, contains: () => false, toggle: () => {} },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    appendChild: () => {},
+    remove: () => {},
+    setAttribute: () => {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    dataset: {},
+    onclick: null,
+    oncontextmenu: null,
+    parentNode: { removeChild: () => {} },
+};
+
+function createSandbox() {
+    const clock = sinon.useFakeTimers();
+    const socket = new EventEmitter();
+    const emits = [];
+    const origEmit = socket.emit.bind(socket);
+    socket.emit = function (event, ...args) {
+        emits.push({ event, args });
+        return origEmit(event, ...args);
+    };
+
+    const sandbox = {
+        window: {},
+        document: {
+            getElementById: () => fakeEl,
+            querySelectorAll: () => [],
+            addEventListener: () => {},
+            createElement: () => fakeEl,
+            body: { style: {} },
+        },
+        io: { connect: () => socket },
+        setTimeout: global.setTimeout,
+        clearTimeout: global.clearTimeout,
+        setInterval: global.setInterval,
+        clearInterval: global.clearInterval,
+        Date,
+        Array,
+        Object,
+        Function,
+        String,
+        Number,
+        Boolean,
+        Promise,
+        Math,
+        JSON,
+        Error,
+        console: global.console,
+        addEventListener: () => {},
+        location: { origin: 'http://localhost:8082' },
+    };
+    sandbox.window = sandbox;
+    sandbox.window.socketUrl = 'http://localhost:8082';
+    sandbox.window.socketSession = 'test-session-123';
+    sandbox.window.addEventListener = sandbox.addEventListener;
+    sandbox.emits = emits;
+
+    const harness =
+        editorSrc +
+        `
+window.__exposed = {
+    socketCall: socketCall,
+    connectSocket: connectSocket,
+    checkAuth: checkAuth,
+    get ready() { return socketReady; },
+    get state() { return connectionState; },
+    get session() { return socketSession; },
+    get pendingCount() { return pendingRequests.length; },
+};
+`;
+    vm.runInNewContext(harness, sandbox);
+
+    return { sandbox, socket, clock, emits };
+}
+
+// Establish a Socket.IO connection and return a controller to drive authentication.
+function beginConnect(sandbox, socket) {
+    sandbox.connectSocket();
+    let authCb = null;
+    socket.once('authenticate', (session, cb) => {
+        assert.strictEqual(session, sandbox.__exposed.session);
+        authCb = cb;
+    });
+    socket.emit('connect');
+    return {
+        auth: (isOk) => {
+            assert.isNotNull(authCb, 'authenticate callback was not invoked');
+            authCb(isOk, true);
+        },
+    };
+}
+
+describe('editor.js - socketCall() behavior', function () {
+    this.timeout(5000);
+
+    afterEach(function () {
+        sinon.restore();
+    });
+
+    it('exposes socketCall, connectSocket and checkAuth', function () {
+        const { sandbox } = createSandbox();
+        assert.isFunction(sandbox.__exposed.socketCall);
+        assert.isFunction(sandbox.__exposed.connectSocket);
+        assert.isFunction(sandbox.__exposed.checkAuth);
+    });
+
+    it('passes one argument to socket.emit in order, callback last', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+
+        let captured = null;
+        socket.once('getState', (...args) => {
+            captured = args;
+        });
+
+        const p = sandbox.socketCall('getState', 'floorplan-visualizer.0.config');
+        assert.strictEqual(sandbox.__exposed.pendingCount, 1);
+        assert.strictEqual(sandbox.__exposed.ready, false);
+
+        conn.auth(true);
+        assert.strictEqual(sandbox.__exposed.ready, true);
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated');
+
+        assert.isArray(captured);
+        assert.strictEqual(captured[0], 'floorplan-visualizer.0.config');
+        assert.strictEqual(typeof captured[1], 'function'); // callback is last
+        assert.strictEqual(captured.length, 2);
+
+        captured[1](null, { val: '{"floors":[]}' });
+        const res = await p;
+        assert.deepStrictEqual(res, { val: '{"floors":[]}' });
+    });
+
+    it('passes two arguments in order', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+
+        let captured = null;
+        socket.once('setState', (...args) => {
+            captured = args;
+        });
+        const p = sandbox.socketCall('setState', 'floorplan-visualizer.0.config', { val: '1', ack: true });
+        conn.auth(true);
+
+        assert.deepStrictEqual(captured.slice(0, 2), ['floorplan-visualizer.0.config', { val: '1', ack: true }]);
+        assert.strictEqual(typeof captured[2], 'function');
+        assert.strictEqual(captured.length, 3); // 2 args + callback last
+        captured[2](null, {});
+        await p;
+    });
+
+    it('passes three and more arguments in order', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+
+        let captured = null;
+        socket.once('writeFile64', (...args) => {
+            captured = args;
+        });
+        const p = sandbox.socketCall('writeFile64', 'floorplan-visualizer', 'picker.png', 'base64data');
+        conn.auth(true);
+
+        assert.deepStrictEqual(captured.slice(0, 3), ['floorplan-visualizer', 'picker.png', 'base64data']);
+        assert.strictEqual(typeof captured[3], 'function');
+        assert.strictEqual(captured.length, 4); // 3 args + callback last
+        captured[3](null, {});
+        await p;
+    });
+
+    it('saves all arguments while waiting for connection and sends them after auth', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        sandbox.connectSocket(); // state = connecting, not yet authed
+
+        let captured = null;
+        socket.once('readDir', (...args) => {
+            captured = args;
+        });
+
+        const p = sandbox.socketCall('readDir', 'floorplan-visualizer', 'icons-mfd-png/');
+        assert.strictEqual(sandbox.__exposed.pendingCount, 1);
+        assert.strictEqual(sandbox.__exposed.ready, false);
+
+        // not sent yet
+        assert.isNull(captured);
+
+        // finish the connection that was already started
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+        assert.deepStrictEqual(captured.slice(0, 2), ['floorplan-visualizer', 'icons-mfd-png/']);
+        assert.strictEqual(typeof captured[2], 'function');
+        captured[2](null, { files: [] });
+        await p;
+    });
+
+    it('rejects on unsuccessful authentication, no recursion', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+
+        let getStateEmits = 0;
+        socket.on('getState', () => {
+            getStateEmits++;
+        });
+
+        const p = sandbox.socketCall('getState', 'sid');
+        assert.strictEqual(sandbox.__exposed.pendingCount, 1);
+
+        conn.auth(false); // unsuccessful authorization
+        assert.strictEqual(sandbox.__exposed.ready, false);
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected');
+
+        try { await p; assert.fail('should have rejected'); } catch(e) { assert.include(e.message, 'Socket authentication failed'); }
+        // request must not have been sent
+        assert.strictEqual(getStateEmits, 0);
+
+        // authenticate was emitted exactly once (no recursive reconnect attempts)
+        const authEmits = sandbox.emits.filter((e) => e.event === 'authenticate').length;
+        assert.strictEqual(authEmits, 1);
+
+        // a subsequent call is rejected immediately (no recursion, no infinite loop)
+        const p2 = sandbox.socketCall('getState', 'sid2');
+        try { await p2; assert.fail('should have rejected'); } catch(e) { assert.include(e.message, 'Socket not connected'); }
+    });
+
+    it('rejects on timeout', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true); // connected + authed
+
+        let captured = null;
+        socket.once('getState', (...args) => {
+            captured = args;
+        });
+
+        const p = sandbox.socketCall('getState', 'sid');
+        assert.deepStrictEqual(captured.slice(0, 1), ['sid']);
+        assert.strictEqual(typeof captured[1], 'function');
+
+        // never acknowledge -> request timeout fires after 10s
+        clock.tick(10000);
+        try { await p; assert.fail('should have rejected'); } catch(e) { assert.include(e.message, 'Socket request timeout: getState'); }
+    });
+
+    it('disconnect does not leave a Promise waiting forever', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let captured = null;
+        socket.once('getState', (...args) => {
+            captured = args;
+        });
+
+        const p = sandbox.socketCall('getState', 'sid');
+        assert.deepStrictEqual(captured.slice(0, 1), ['sid']);
+
+        // disconnect while the request is pending
+        socket.emit('disconnect');
+        try { await p; assert.fail('should have rejected'); } catch(e) { assert.include(e.message, 'Socket disconnected'); }
+        assert.strictEqual(sandbox.__exposed.ready, false);
+    });
+
+    it('reconnect restores authorization and allows a new request', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        socket.emit('disconnect');
+        assert.strictEqual(sandbox.__exposed.ready, false);
+
+        // reconnect: emit connect again on the same socket
+        let authCb2 = null;
+        socket.once('authenticate', (session, cb) => {
+            authCb2 = cb;
+        });
+        socket.emit('connect');
+        authCb2(true);
+        assert.strictEqual(sandbox.__exposed.ready, true);
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated');
+
+        let second = null;
+        socket.once('getState', (...args) => {
+            second = args;
+        });
+        const p2 = sandbox.socketCall('getState', 'sid2');
+        assert.deepStrictEqual(second.slice(0, 1), ['sid2']);
+        assert.strictEqual(typeof second[1], 'function');
+        second[1](null, { val: '1' });
+        const res = await p2;
+        assert.deepStrictEqual(res, { val: '1' });
+    });
+});

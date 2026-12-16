@@ -38,6 +38,9 @@ jobs:
       - name: Run build
         run: npm run build
 
+      - name: Check editor.js syntax (node --check)
+        run: npm run test:check
+
       - name: Run checks
         uses: ioBroker/testing-action-check@v2
         with:

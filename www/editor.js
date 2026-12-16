@@ -43,60 +43,226 @@ function sv(id,v){$(id).value=v;}
 // Uses /_socket/info.js which provides socketUrl, socketSession and other parameters
 let socket = null;
 let socketReady = false;
-let socketConnectResolve = null;
-const socketConnectPromise = new Promise((resolve) => {
-    socketConnectResolve = resolve;
-});
+let socketSession = '';
+let pendingRequests = [];
+let connectTimeout = null;
+
+// Connection state tracking
+// 'disconnected' | 'connecting' | 'connected' | 'authenticated'
+let connectionState = 'disconnected';
+let connectionPromise = null;
 
 function connectSocket() {
     // Load socket info from /_socket/info.js (provided by Web Adapter)
-    // socketUrl and socketSession are globally available after info.js loads
     const socketUrl = window.socketUrl || window.location.origin;
-    const socketSession = window.socketSession || '';
+    socketSession = window.socketSession || '';
 
-    socket = io.connect(socketUrl, {
-        transports: ['websocket', 'polling'],
-        query: 'r=' + Math.random()
-    });
+    if (connectionState === 'connecting' || connectionState === 'connected') {
+        return connectionPromise;
+    }
 
-    socket.on('connect', function() {
-        // authenticate callback signature: (isOk, isSecure) - both booleans
-        socket.emit('authenticate', socketSession, function(isOk, isSecure) {
-            socketReady = !!isOk;
-            if (socketConnectResolve) {
-                socketConnectResolve();
-                socketConnectResolve = null;
+    connectionState = 'connecting';
+    connectionPromise = new Promise((resolve, reject) => {
+        socket = io.connect(socketUrl, {
+            transports: ['websocket', 'polling'],
+            query: 'r=' + Math.random()
+        });
+
+        var connected = false;
+        var authDone = false;
+
+        function tryResolve() {
+            if (connected && authDone) {
+                // Do not overwrite a state already set to 'disconnected' by a
+                // failed authentication; only mark success states.
+                if (connectionState !== 'disconnected') {
+                    connectionState = socketReady ? 'authenticated' : 'connected';
+                }
+                resolve();
             }
+        }
+
+        function processQueued() {
+            if (!socketReady) {
+                return;
+            }
+            var queue = pendingRequests.slice(0);
+            queue.forEach(function(entry) {
+                processPendingRequest(entry);
+            });
+        }
+
+        function rejectPending(error) {
+            pendingRequests.forEach(function(pr) {
+                if (pr.timer) {
+                    clearTimeout(pr.timer);
+                    pr.timer = null;
+                }
+                pr.reject(error);
+            });
+            pendingRequests = [];
+        }
+
+        socket.on('connect', function() {
+            connected = true;
+            // authenticate callback signature: (isOk, isSecure) - both booleans
+            // Runs on initial connect and on every successful reconnect.
+            socket.emit('authenticate', socketSession, function(isOk, isSecure) {
+                authDone = true;
+                if (isOk) {
+                    socketReady = true;
+                    connectionState = 'authenticated';
+                    processQueued();
+                } else {
+                    socketReady = false;
+                    connectionState = 'disconnected';
+                    showDebug('Ошибка авторизации ioBroker');
+                    rejectPending(new Error('Socket authentication failed'));
+                }
+                tryResolve();
+            });
         });
-    });
-    socket.on('disconnect', function() {
-        socketReady = false;
-        showDebug('Соединение с ioBroker потеряно');
-    });
-    socket.on('reconnect', function() {
-        socket.emit('authenticate', socketSession, function(isOk, isSecure) {
-            socketReady = !!isOk;
+
+        socket.on('connect_error', function(err) {
+            connectionState = 'disconnected';
+            socketReady = false;
+            rejectPending(new Error('Socket connection error: ' + err.message));
+            reject(new Error('Socket connection error: ' + err.message));
         });
+
+        socket.on('disconnect', function() {
+            connectionState = 'disconnected';
+            socketReady = false;
+            // Reject all pending requests that can no longer be delivered
+            rejectPending(new Error('Socket disconnected'));
+            showDebug('Соединение с ioBroker потеряно');
+        });
+
+        socket.on('reconnect', function() {
+            // Transport reconnected; authorization is renewed in the 'connect' handler.
+            connectionState = 'connected';
+        });
+
+        socket.on('reconnect_error', function() {
+            socketReady = false;
+            connectionState = 'disconnected';
+            rejectPending(new Error('Socket reconnect error'));
+        });
+
+        socket.on('error', function(err) {
+            connectionState = 'disconnected';
+            socketReady = false;
+        });
+
+        // Connection timeout
+        connectTimeout = setTimeout(function() {
+            if (connectionState === 'connecting') {
+                connectionState = 'disconnected';
+                socketReady = false;
+                rejectPending(new Error('Socket connection timeout'));
+                reject(new Error('Socket connection timeout'));
+                if (socket) {
+                    socket.disconnect();
+                }
+            }
+        }, 10000);
     });
-    socket.on('reconnect_error', function() {
-        socketReady = false;
+
+    return connectionPromise;
+}
+
+function socketCall() {
+    // Save the original arguments BEFORE creating the Promise: the `arguments`
+    // object inside the Promise executor refers to (resolve, reject), not to
+    // socketCall(), so we must capture socketCall()'s arguments up front.
+    var args = Array.prototype.slice.call(arguments);
+    var method = args.shift();
+
+    return new Promise(function(resolve, reject) {
+        var entry = {
+            method: method,
+            args: args,
+            resolve: resolve,
+            reject: reject,
+            timer: null
+        };
+
+        // Set timeout for the request
+        entry.timer = setTimeout(function() {
+            var idx = pendingRequests.indexOf(entry);
+            if (idx >= 0) {
+                pendingRequests.splice(idx, 1);
+            }
+            entry.timer = null;
+            reject(new Error('Socket request timeout: ' + method));
+        }, 10000);
+
+        pendingRequests.push(entry);
+
+        if (socketReady && socket) {
+            processPendingRequest(entry);
+        } else if (connectionState === 'connecting') {
+            // Will be processed once the connection is authenticated.
+            // No recursive socketCall() - the entry stays queued.
+        } else {
+            // Not connected and not connecting - reject immediately
+            var idx = pendingRequests.indexOf(entry);
+            if (idx >= 0) {
+                pendingRequests.splice(idx, 1);
+            }
+            entry.timer = null;
+            reject(new Error('Socket not connected'));
+        }
     });
 }
 
-function socketCall(method) {
-    return new Promise(function(resolve, reject) {
-        if (!socketReady) {
-            // Wait for socket to be ready
-            return socketConnectPromise.then(function() {
-                return socketCall(method, ...Array.prototype.slice.call(arguments, 1));
-            }).then(resolve, reject);
+function processPendingRequest(entry) {
+    if (!socketReady || !socket) {
+        entry.reject(new Error('Socket not ready'));
+        return;
+    }
+
+    // All original arguments are passed in their original order, the
+    // acknowledgement callback is appended last.
+    var args = entry.args.slice();
+    var callback = function(err, res) {
+        // Clear timeout
+        if (entry.timer) {
+            clearTimeout(entry.timer);
+            entry.timer = null;
         }
-        var args = Array.prototype.slice.call(arguments, 1);
-        var callback = function(err, res) {
-            if (err) reject(new Error(err || 'Socket error')); else resolve(res);
-        };
-        args.push(callback);
-        socket.emit.apply(socket, [method].concat(args));
+        var idx = pendingRequests.indexOf(entry);
+        if (idx >= 0) {
+            pendingRequests.splice(idx, 1);
+        }
+        if (err) {
+            entry.reject(new Error(err || 'Socket error'));
+        } else {
+            entry.resolve(res);
+        }
+    };
+    args.push(callback);
+    socket.emit.apply(socket, [entry.method].concat(args));
+}
+
+function checkAuth() {
+    return new Promise(function(resolve) {
+        if (socketReady && socket) {
+            resolve(true);
+        } else if (connectionState === 'disconnected') {
+            resolve(false);
+        } else {
+            // Connection in progress - wait for it
+            if (connectionPromise) {
+                connectionPromise.then(function() {
+                    resolve(socketReady === true);
+                }).catch(function() {
+                    resolve(false);
+                });
+            } else {
+                resolve(false);
+            }
+        }
     });
 }
 
@@ -119,22 +285,6 @@ async function socketWriteFile64(adapter, fileName, data) {
 
 async function socketReadDir(adapter, dirName) {
     return await socketCall('readDir', adapter, dirName);
-}
-
-// Check if user is authenticated via Socket.IO
-function checkAuth() {
-    return new Promise(function(resolve) {
-        if (socketReady) {
-            resolve(true);
-        } else {
-            socket.once('connect', function() {
-                socket.emit('authenticate', socketSession, function(isOk, isSecure) {
-                    socketReady = !!isOk;
-                    resolve(socketReady);
-                });
-            });
-        }
-    });
 }
 
 // Initialize automatic authentication via ioBroker Web Adapter Socket.IO
@@ -195,7 +345,6 @@ function saveConfig(cb){
     }).catch(function(e){
         showDebug('Ошибка сохранения: ' + e.message);
     });
-}
 }
 // === ОСНОВНОЙ ФОН ЭКРАНА И РАДИУС ПОДЛОЖКИ ===
 function screenBg(){return(config&&config.screenBg)||'#f7f9fc';}
@@ -268,7 +417,7 @@ var label=document.createElement('div');
 label.className='guide-label';
 label.textContent=g.position.toFixed(1)+'%';
 el.appendChild(label);
-el.addEventListener('dblclick',function(e){e.stopPropagation();if(confirm('Удалить направляющую?')){setGuides(getGuides().filter(function(x){return x.id!==g.id;}));saveConfig(renderFloorWorkspace);}});
+// el.addEventListener('dblclick',function(e){e.stopPropagation();if(confirm('Удалить направляющую?')){setGuides(getGuides().filter(function(x){return x.id!==g.id;}));saveConfig(renderFloorWorkspace);});
 el.addEventListener('contextmenu',function(e){
 e.preventDefault();
 e.stopPropagation();
@@ -424,7 +573,7 @@ function applyPickerIcon(){if(!iconTarget)return;if(iconTarget.type==='floor'){c
 function clearPickerIcon(){pickerIcon=null;updatePickerPreview();applyPickerIcon();}
 function renderPickerMfd(icons){var s=gv('pickerMfdSearch').toLowerCase().trim();var f=icons.filter(function(n){return!s||n.indexOf(s)!==-1;});var p=$('pickerMfdPalette');if(!p)return;if(!f.length){p.innerHTML='<div class="tl">Нет</div>';return;}var h='';f.forEach(function(n){var sn=safeMfdName(n);if(!sn)return;var u=mfdBaseUrl+sn+'.png'+CACHE_BUSTER;var sel=pickerIcon&&pickerIcon.kind==='mfd'&&pickerIcon.value===sn?' style="background:var(--pc);border-color:var(--p)"':'';h+='<div class="io"'+sel+' onclick="pickPickerMfd(\''+jsHtmlSafe(sn)+'\')"><div class="ipv"><span class="im" style="width:32px;height:32px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span></div><div class="in">'+esc(n)+'</div></div>';});p.innerHTML=h;}
 function filterPickerMfd(){if(allMfdIcons)renderPickerMfd(allMfdIcons);}
-$('pickerFileInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer','picker_'+Date.now()+'.png',base64).then(function(){pickerIcon={kind:'url',value:'/floorplan-visualizer/picker_'+Date.now()+'.png'};updatePickerPreview();applyPickerIcon();}});};r.readAsDataURL(f);this.value='';});
+$('pickerFileInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer','picker_'+Date.now()+'.png',base64).then(function(){pickerIcon={kind:'url',value:'/floorplan-visualizer/picker_'+Date.now()+'.png'};updatePickerPreview();applyPickerIcon();});};r.readAsDataURL(f);this.value='';});
 function floorBarSettings(){var s=config.floorBar||barDefaults();if(!s.textAlign)s.textAlign='left';return s;}
 function layerBarSettings(){var s=config.layerBar||barDefaults();if(!s.textAlign)s.textAlign='left';return s;}
 function renderFloorTabs(){
@@ -570,7 +719,7 @@ updateAlignPanel();
 function addLayer(fIdx){var n=prompt('Название слоя:','Новый слой');if(!n)return;var f=config.floors[fIdx];if(!f.layers)f.layers=[];var nl={id:'layer_'+Date.now(),name:n,devices:[]};f.layers.push(nl);currentLayerId=nl.id;saveConfig(renderFloorWorkspace);}
 function renameLayer(fIdx,lIdx){var f=config.floors[fIdx];var l=f.layers[lIdx];var n=prompt('Новое название слоя:',l.name);if(n&&n.trim()){l.name=n.trim();saveConfig(renderFloorWorkspace);}}
 function removeLayer(fIdx,lId,e){if(e)e.stopPropagation();if(!confirm('Удалить слой?'))return;var f=config.floors[fIdx];var i=f.layers.findIndex(function(l){return l.id===lId;});if(i>=0)f.layers.splice(i,1);if(currentLayerId===lId)currentLayerId=null;saveConfig(renderFloorWorkspace);}
-function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){config.floors[fIdx].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);}});};r.readAsDataURL(f);}
+function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){config.floors[fIdx].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);});};r.readAsDataURL(f);}
 function openSettingsModal(){sv('screenBg',config.screenBg||'#f7f9fc');sv('planBg',config.planBg||'#2a2f36');sv('backdropRadius',config.backdropRadius!=null?config.backdropRadius:16);sv('scaleMode',config.scaleMode||'height');fillBarFields();$('settingsModal').classList.add('active');$('settingsModal').querySelector('.modal').scrollTop=0;}
 function closeSettingsModal(){$('settingsModal').classList.remove('active');}
 function getBar(t){return(t==='floor'?config.floorBar:config.layerBar)||barDefaults();}
@@ -822,8 +971,8 @@ function loadMfdIcons(){socketCall('readDir','floorplan-visualizer','icons-mfd-p
 function renderMfdPalette(icons){var s=gv('mfdSearch').toLowerCase().trim();var f=icons.filter(function(n){return!s||n.indexOf(s)!==-1;});var p=$('mfdPalette');if(!f.length){p.innerHTML='<div class="tl">Нет</div>';return;}var h='';f.forEach(function(n){var sn=safeMfdName(n);if(!sn)return;var u=mfdBaseUrl+sn+'.png'+CACHE_BUSTER;h+='<div class="io" onclick="selectMfd(\''+jsHtmlSafe(sn)+'\')"><div class="ipv"><span class="im" style="width:32px;height:32px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span></div><div class="in">'+esc(n)+'</div></div>';});p.innerHTML=h;}
 function filterMfdPalette(){if(allMfdIcons)renderMfdPalette(allMfdIcons);}
 function selectMfd(n){if(slotTarget==='__bar'){barIcon={kind:'mfd',value:n};updateBarIconPreview();closeMfdModal();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'mfd',value:n};buildIconUI();closeMfdModal();}}
-$('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='icon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){var iconUrl='/floorplan-visualizer/'+fileName;if(slotTarget==='__bar'){barIcon={kind:'url',value:iconUrl};updateBarIconPreview();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'url',value:iconUrl};buildIconUI();}}});};r.readAsDataURL(f);this.value='';});
-$('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='baricon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){barIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updateBarIconPreview();}});};r.readAsDataURL(f);this.value='';});
+$('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='icon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){var iconUrl='/floorplan-visualizer/'+fileName;if(slotTarget==='__bar'){barIcon={kind:'url',value:iconUrl};updateBarIconPreview();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'url',value:iconUrl};buildIconUI();}});};r.readAsDataURL(f);this.value=''});
+$('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();r.onload=function(e){var fileName='baricon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){barIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updateBarIconPreview();});};r.readAsDataURL(f);this.value=''});
 function buildIoBrokerTree(o){var r={children:{},leaf:null};o.forEach(function(obj){var p=obj.id.split('.');var n=r;for(var i=0;i<p.length;i++){var k=p[i];if(!n.children[k])n.children[k]={children:{},leaf:null};n=n.children[k];if(i===p.length-1)n.leaf=obj;}});return r;}
 function countLeaves(n){var c=n.leaf?1:0;for(var k in n.children)c+=countLeaves(n.children[k]);return c;}
 function nodeMeta(o){if(!o)return'';var a=[esc(o.room),esc(o.func)].filter(Boolean);return a.length?' ('+a.join(', ')+')':'';}
@@ -841,7 +990,7 @@ function collapseAllBranches(){expandedPaths.clear();renderObjectTree();}
 function expandPathTo(id){var p=id.split('.');var a='';for(var i=0;i<p.length-1;i++){a=a?a+'.'+p[i]:p[i];expandedPaths.add(a);}}
 function openObjectTree(t,i){objectTreeContext={target:t,extraIndex:i};allIoBrokerObjects=null;ioBrokerTree=null;$('treeModal').classList.add('active');sv('treeSearch','');var cur=getTreeCurrentId();if(cur)expandPathTo(cur);else expandedPaths.clear();loadIoBrokerObjects();}
 function closeTreeModal(){$('treeModal').classList.remove('active');objectTreeContext=null;}
-function loadIoBrokerObjects(){socketCall('getObjectView','system','state',{startkey:'',endkey:'\uFFFF'}).then(function(d){var rows=d.rows||[];allIoBrokerObjects=rows.map(function(r){return r.value;});ioBrokerTree=buildIoBrokerTree(allIoBrokerObjects);renderObjectTree();}).catch(function(){$('objectTree').innerHTML='<div class="tl">Ошибка</div>';});
+function loadIoBrokerObjects(){socketCall('getObjectView','system','state',{startkey:'',endkey:'\uFFFF'}).then(function(d){var rows=d.rows||[];allIoBrokerObjects=rows.map(function(r){return r.value;});ioBrokerTree=buildIoBrokerTree(allIoBrokerObjects);renderObjectTree();}).catch(function(){$('objectTree').innerHTML='<div class="tl">Ошибка</div>';});}
 function filterTree(){renderObjectTree();}
 function selectObject(id){if(!objectTreeContext)return;if(objectTreeContext.target==='main')sv('deviceId',id);else setExtraIdValue(objectTreeContext.extraIndex,id);closeTreeModal();}
 window.addFloor=addFloor;window.removeFloor=removeFloor;window.selectFloor=selectFloor;window.selectLayer=selectLayer;window.addLayer=addLayer;window.removeLayer=removeLayer;window.renameLayer=renameLayer;window.moveFloor=moveFloor;window.moveLayer=moveLayer;window.openPreview=openPreview;

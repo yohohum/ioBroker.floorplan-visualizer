@@ -1972,18 +1972,13 @@ class FloorplanVisualizer extends utils.Adapter {
     async uploadEditorFiles() {
         const files = ['editor.html', 'editor.js'];
         for (const fileName of files) {
-            try {
-                const filePath = path.join(__dirname, 'www', fileName);
-                if (!fs.existsSync(filePath)) {
-                    this.log.warn(`Editor file not found: ${filePath}`);
-                    continue;
-                }
-                const content = fs.readFileSync(filePath);
-                await this.writeFileAsync(fileName, content);
-                this.log.info(`Uploaded editor file: ${fileName}`);
-            } catch (e) {
-                this.log.error(`Failed to upload editor file ${fileName}: ${e.message}`);
+            const filePath = path.join(__dirname, 'www', fileName);
+            if (!fs.existsSync(filePath)) {
+                throw new Error(`Editor file not found: ${filePath}`);
             }
+            const content = fs.readFileSync(filePath);
+            await this.writeFileAsync('floorplan-visualizer', fileName, content);
+            this.log.info(`Uploaded editor file: ${fileName}`);
         }
     }
 }
