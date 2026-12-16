@@ -40,7 +40,7 @@ const createAdapter = require('../../main.js');
 const dummyInstance = createAdapter({ name: '__dummy__' });
 const FloorplanVisualizer = dummyInstance.constructor;
 
-function makeAdapter(configOverrides = {}) {
+function makeAdapter(configOverrides = {}, webOverrides = {}) {
     const config = {
         adminPort: 8083,
         presentationPort: 8084,
@@ -51,6 +51,8 @@ function makeAdapter(configOverrides = {}) {
     // Set properties needed by buildPresentationApp
     adapter.webHost = '127.0.0.1';
     adapter.webPort = 8082;
+    adapter.webSecure = false;
+    adapter.webSecurePort = null;
     adapter.uploadDir = '/tmp/test-uploads';
     adapter.iconsDir = null;
     adapter.currentConfig = { floors: [] };
@@ -58,6 +60,8 @@ function makeAdapter(configOverrides = {}) {
     adapter.allowedPresentationStateTypes = new Map();
     adapter.objectsCache = null;
     adapter.version = '16.0.0';
+    // Apply web-specific overrides (simulates detectWebAdapter results)
+    Object.assign(adapter, webOverrides);
     // Mock methods used by buildPresentationApp routes
     adapter.getStateAsync = async () => null;
     adapter.getForeignStateAsync = async () => null;
@@ -116,6 +120,37 @@ describe('Presentation server CORS', function () {
         assert.include(origins, 'http://localhost:8084', 'Should include localhost presentation origin');
     });
 
+    it('getAllowedOrigins() includes real LAN IP address of Web Adapter', function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: false
+        });
+        const origins = adapter.getAllowedOrigins();
+        assert.include(origins, 'http://192.168.1.200:8082',
+            'Should include real LAN IP origin for Web Adapter');
+        assert.include(origins, 'http://192.168.1.200:8084',
+            'Should include real LAN IP origin for presentation server');
+    });
+
+    it('getAllowedOrigins() uses https scheme when Web Adapter is secure', function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: true
+        });
+        const origins = adapter.getAllowedOrigins();
+        assert.include(origins, 'https://192.168.1.200:8082',
+            'Should use https scheme for secure Web Adapter');
+        assert.include(origins, 'https://localhost:8082',
+            'Should use https scheme for localhost with secure Web Adapter');
+        // Presentation server is always HTTP
+        assert.include(origins, 'http://192.168.1.200:8084',
+            'Presentation server origin should use http scheme');
+        assert.notInclude(origins, 'http://192.168.1.200:8082',
+            'Should not include http origin when Web Adapter is secure');
+    });
+
     it('GET /api/version without Origin returns 200', async function () {
         const adapter = makeAdapter();
         const { server, port } = await startApp(adapter);
@@ -142,33 +177,57 @@ describe('Presentation server CORS', function () {
         }
     });
 
-    it('GET /api/version with allowed Origin returns CORS-Allow-Origin header', async function () {
-        const adapter = makeAdapter();
+    it('GET /api/version with LAN IP Origin returns CORS-Allow-Origin header', async function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: false
+        });
         const { server, port } = await startApp(adapter);
         try {
             const res = await request(port, {
                 path: '/api/version',
-                headers: { Origin: 'http://127.0.0.1:8082' }
+                headers: { Origin: 'http://192.168.1.200:8082' }
             });
-            assert.equal(res.status, 200, '/api/version should return 200 with allowed Origin');
-            assert.equal(res.headers['access-control-allow-origin'], 'http://127.0.0.1:8082',
-                'Should echo allowed Origin in Access-Control-Allow-Origin');
+            assert.equal(res.status, 200, 'LAN IP Origin request should return 200');
+            assert.equal(res.headers['access-control-allow-origin'], 'http://192.168.1.200:8082',
+                'Should echo LAN IP Origin in Access-Control-Allow-Origin');
         } finally {
             server.close();
         }
     });
 
-    it('GET /api/version with localhost allowed Origin returns CORS-Allow-Origin header', async function () {
+    it('GET /api/version with https LAN IP Origin returns CORS-Allow-Origin header', async function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: true
+        });
+        const { server, port } = await startApp(adapter);
+        try {
+            const res = await request(port, {
+                path: '/api/version',
+                headers: { Origin: 'https://192.168.1.200:8082' }
+            });
+            assert.equal(res.status, 200, 'HTTPS LAN IP Origin request should return 200');
+            assert.equal(res.headers['access-control-allow-origin'], 'https://192.168.1.200:8082',
+                'Should echo HTTPS LAN IP Origin in Access-Control-Allow-Origin');
+        } finally {
+            server.close();
+        }
+    });
+
+    it('GET /api/version with presentation server Origin returns CORS-Allow-Origin header', async function () {
         const adapter = makeAdapter();
         const { server, port } = await startApp(adapter);
         try {
             const res = await request(port, {
                 path: '/api/version',
-                headers: { Origin: 'http://localhost:8084' }
+                headers: { Origin: 'http://127.0.0.1:8084' }
             });
-            assert.equal(res.status, 200, '/api/version should return 200 with localhost Origin');
-            assert.equal(res.headers['access-control-allow-origin'], 'http://localhost:8084',
-                'Should echo allowed localhost Origin in Access-Control-Allow-Origin');
+            assert.equal(res.status, 200, 'Presentation server Origin request should return 200');
+            assert.equal(res.headers['access-control-allow-origin'], 'http://127.0.0.1:8084',
+                'Should echo presentation server Origin in Access-Control-Allow-Origin');
         } finally {
             server.close();
         }
@@ -185,6 +244,26 @@ describe('Presentation server CORS', function () {
             assert.equal(res.status, 200, 'Foreign Origin request should still return 200');
             assert.isUndefined(res.headers['access-control-allow-origin'],
                 'Foreign Origin should not get Access-Control-Allow-Origin header');
+        } finally {
+            server.close();
+        }
+    });
+
+    it('GET /api/version with different-port Origin does not get CORS-Allow-Origin header', async function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: false
+        });
+        const { server, port } = await startApp(adapter);
+        try {
+            const res = await request(port, {
+                path: '/api/version',
+                headers: { Origin: 'http://192.168.1.200:9999' }
+            });
+            assert.equal(res.status, 200, 'Different-port Origin request should return 200');
+            assert.isUndefined(res.headers['access-control-allow-origin'],
+                'Different-port Origin should not get Access-Control-Allow-Origin header');
         } finally {
             server.close();
         }
@@ -224,6 +303,27 @@ describe('Presentation server CORS', function () {
         }
     });
 
+    it('OPTIONS preflight with LAN IP allowed Origin returns CORS headers', async function () {
+        const adapter = makeAdapter({}, {
+            webHost: '192.168.1.200',
+            webPort: 8082,
+            webSecure: false
+        });
+        const { server, port } = await startApp(adapter);
+        try {
+            const res = await request(port, {
+                path: '/api/version',
+                method: 'OPTIONS',
+                headers: { Origin: 'http://192.168.1.200:8082', 'Access-Control-Request-Method': 'GET' }
+            });
+            assert.equal(res.status, 200, 'OPTIONS with LAN IP Origin should return 200');
+            assert.equal(res.headers['access-control-allow-origin'], 'http://192.168.1.200:8082',
+                'Should echo LAN IP Origin for preflight');
+        } finally {
+            server.close();
+        }
+    });
+
     it('CORS middleware does not hang or loop on repeated requests', async function () {
         const adapter = makeAdapter();
         const { server, port } = await startApp(adapter);
@@ -236,5 +336,32 @@ describe('Presentation server CORS', function () {
         } finally {
             server.close();
         }
+    });
+
+    it('Unknown Web Adapter configuration does not crash adapter', function () {
+        const adapter = new FloorplanVisualizer({ name: 'floorplan-visualizer', config: {} });
+        adapter.webHost = '127.0.0.1';
+        adapter.webPort = 8082;
+        adapter.webSecure = false;
+        adapter.webSecurePort = null;
+        adapter.config = { presentationPort: 8084 };
+        adapter.uploadDir = '/tmp/test-uploads';
+        adapter.iconsDir = null;
+        adapter.currentConfig = { floors: [] };
+        adapter.allowedPresentationStateIds = new Set();
+        adapter.allowedPresentationStateTypes = new Map();
+        adapter.objectsCache = null;
+        adapter.version = '16.0.0';
+        adapter.getStateAsync = async () => null;
+        adapter.buildPublicPresentationConfig = (c) => ({ floors: c.floors || [] });
+        adapter.requirePresentationAuth = (req, res, next) => next();
+        adapter.isStateAllowedForPresentation = () => false;
+        adapter.isStateWritableInPresentation = () => false;
+
+        // Should not throw
+        const origins = adapter.getAllowedOrigins();
+        assert.isArray(origins, 'getAllowedOrigins should return an array even with minimal config');
+        assert.include(origins, 'http://127.0.0.1:8082', 'Should include default Web Adapter origin');
+        assert.include(origins, 'http://127.0.0.1:8084', 'Should include default presentation origin');
     });
 });

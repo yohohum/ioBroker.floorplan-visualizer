@@ -12,6 +12,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const zlib = require('zlib');
+const os = require('os');
 const { validateConfig, sanitizeConfig, getDefaultConfig } = require('./lib/configValidator');
 
 /**
@@ -97,6 +98,10 @@ class FloorplanVisualizer extends utils.Adapter {
         this.webHost = '127.0.0.1';
         /** @type {number} */
         this.webPort = 8082;
+        /** @type {boolean} */
+        this.webSecure = false;
+        /** @type {number|null} */
+        this.webSecurePort = null;
         /** @type {Set<string>} */
         this.allowedPresentationStateIds = new Set();
         /** @type {Map<string, string>} */
@@ -568,11 +573,22 @@ class FloorplanVisualizer extends utils.Adapter {
     async detectWebAdapter() {
         try {
             const webAdapter = await this.getForeignObjectAsync('system.adapter.web.0');
-            if (webAdapter && webAdapter.native && webAdapter.native.port) {
-                this.webPort = webAdapter.native.port;
+            if (webAdapter && webAdapter.native) {
+                if (webAdapter.native.port) {
+                    this.webPort = webAdapter.native.port;
+                }
+                // Use the Web Adapter's bind address if it is a specific address (not 0.0.0.0/::)
+                if (webAdapter.native.bind && webAdapter.native.bind !== '0.0.0.0' && webAdapter.native.bind !== '::') {
+                    this.webHost = webAdapter.native.bind;
+                }
+                // Detect HTTPS scheme from Web Adapter configuration
+                this.webSecure = webAdapter.native.secure === true;
+                if (webAdapter.native.securePort) {
+                    this.webSecurePort = webAdapter.native.securePort;
+                }
             }
         } catch (e) {
-            this.log.debug('Web adapter not found, using default port');
+            this.log.debug('Web adapter not found, using default settings');
         }
     }
 
@@ -580,21 +596,71 @@ class FloorplanVisualizer extends utils.Adapter {
      * Get list of allowed CORS origins for the presentation server.
      * Includes the Web Adapter origin (where the editor is served via localLinks)
      * and the presentation server origin itself.
-     * Handles both 127.0.0.1 and localhost hostnames.
+     * Discovers the real Web Adapter host (including LAN IP addresses), port,
+     * and scheme (http/https) from the ioBroker Web Adapter configuration.
      * @returns {string[]}
      */
     getAllowedOrigins() {
         const origins = [];
-        const host = this.webHost || '127.0.0.1';
         const webPort = this.webPort || 8082;
         const presPort = (this.config && this.config.presentationPort) || 8084;
-        // Web Adapter origin (editor is served here)
-        origins.push(`http://${host}:${webPort}`);
-        origins.push(`http://localhost:${webPort}`);
-        // Presentation server origin itself
-        origins.push(`http://${host}:${presPort}`);
-        origins.push(`http://localhost:${presPort}`);
+        const webScheme = this.getWebAdapterScheme();
+        const presScheme = 'http';
+
+        // Collect hosts: explicit Web Adapter bind address + discovered LAN IPs + loopback
+        const hosts = new Set();
+        const webHost = this.webHost || '127.0.0.1';
+        if (webHost && webHost !== '0.0.0.0' && webHost !== '::') {
+            hosts.add(webHost);
+        }
+        hosts.add('127.0.0.1');
+        hosts.add('localhost');
+        this.getLocalNetworkAddresses().forEach(h => hosts.add(h));
+
+        // Web Adapter origins (editor is served here)
+        for (const host of hosts) {
+            origins.push(`${webScheme}://${host}:${webPort}`);
+        }
+
+        // Presentation server origins (HTTP only)
+        for (const host of hosts) {
+            origins.push(`${presScheme}://${host}:${presPort}`);
+        }
+
         return origins;
+    }
+
+    /**
+     * Determine the URL scheme (http or https) of the Web Adapter
+     * based on its configuration. Defaults to http.
+     * @returns {'http'|'https'}
+     */
+    getWebAdapterScheme() {
+        return this.webSecure ? 'https' : 'http';
+    }
+
+    /**
+     * Collect local network addresses (IPv4, non-internal) plus loopback
+     * addresses. Used to build CORS origins for real LAN access, not just
+     * 127.0.0.1.
+     * @returns {string[]}
+     */
+    getLocalNetworkAddresses() {
+        const addresses = new Set(['127.0.0.1', 'localhost']);
+        try {
+            const interfaces = os.networkInterfaces();
+            for (const iface of Object.values(interfaces)) {
+                if (!iface) continue;
+                for (const addr of iface) {
+                    if (addr.family === 'IPv4' && !addr.internal) {
+                        addresses.add(addr.address);
+                    }
+                }
+            }
+        } catch (e) {
+            this.log.debug('Could not enumerate network interfaces: ' + e.message);
+        }
+        return Array.from(addresses);
     }
 
     /**
