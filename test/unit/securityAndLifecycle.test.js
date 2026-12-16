@@ -10,7 +10,7 @@ const assert = chai.assert;
 // Import the validator functions
 const { validateConfig } = require('../../lib/configValidator');
 const { sanitizeSvgContent } = require('../../lib/svgSanitizer');
-const { DOMParser } = require('xmldom');
+const { DOMParser } = require('@xmldom/xmldom');
 
 // Mock adapter for testing main.js functions
 class MockAdapter {
@@ -995,7 +995,7 @@ describe('SVG Sanitizer Tests', function () {
         });
 
         it('should remove feImage filter', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feImage xlink:href="evil.png"/></filter><rect/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter><feImage xlink:href="evil.png"/></filter><rect/></svg>';
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid);
             assert.notInclude(result.content, '<feImage');
@@ -1009,7 +1009,7 @@ describe('SVG Sanitizer Tests', function () {
         });
 
         it('should remove use elements', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r"/></defs><use xlink:href="#r"/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><rect id="r"/></defs><use xlink:href="#r"/></svg>';
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid);
             assert.notInclude(result.content, '<use');
@@ -1025,7 +1025,7 @@ describe('SVG Sanitizer Tests', function () {
         });
 
         it('should remove data: URLs', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><image xlink:href="data:image/png;base64,xxx"/></svg>';
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="data:image/png;base64,xxx"/></svg>';
             const result = sanitizeSvgContent(svg);
             assert.isTrue(result.valid);
             // image element should be removed (not in allowlist)
@@ -1582,19 +1582,19 @@ describe('SVG Sanitizer Tests', function () {
         it('should accept baseFrequency with tab separator', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\t0.1"/></filter></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05\t0.1');
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05 0.1');
         });
 
         it('should accept baseFrequency with CR separator', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\r0.1"/></filter></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05\r0.1');
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05 0.1');
         });
 
         it('should accept baseFrequency with LF separator', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05\n0.1"/></filter></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05\n0.1');
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05 0.1');
         });
 
         it('should accept numOctaves surrounded by SVG whitespace', function () {
@@ -2430,19 +2430,19 @@ describe('SVG Sanitizer Tests', function () {
         it('should preserve plain value with trailing tab', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\t"/></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'fill', 'red\t');
+            assertAttrKept(result, 'fill', 'red ');
         });
 
         it('should preserve plain value with trailing CR', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\r"/></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'fill', 'red\r');
+            assertAttrKept(result, 'fill', 'red ');
         });
 
         it('should preserve plain value with trailing LF', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red\n"/></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'fill', 'red\n');
+            assertAttrKept(result, 'fill', 'red ');
         });
 
         it('should preserve local url with trailing space', function () {
