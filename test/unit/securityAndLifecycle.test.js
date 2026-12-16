@@ -1334,10 +1334,10 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrKept(result, 'feTurbulence', 'numOctaves', '1');
         });
 
-        it('should accept numOctaves at max boundary 128', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="128"/></filter></svg>';
+        it('should accept numOctaves at max boundary 32', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="32"/></filter></svg>';
             const result = sanitizeSvgContent(svg);
-            assertAttrKept(result, 'feTurbulence', 'numOctaves', '128');
+            assertAttrKept(result, 'feTurbulence', 'numOctaves', '32');
         });
 
         it('should accept single baseFrequency value', function () {
@@ -1373,8 +1373,8 @@ describe('SVG Sanitizer Tests', function () {
             assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
         });
 
-        it('should remove numOctaves of 129', function () {
-            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="129"/></filter></svg>';
+        it('should remove numOctaves of 33', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="33"/></filter></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
         });
@@ -1433,6 +1433,126 @@ describe('SVG Sanitizer Tests', function () {
             const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.01 0.02 0.03"/></filter></svg>';
             const result = sanitizeSvgContent(svg);
             assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        // --- Negative: numeric prefix with letter tail ---
+
+        it('should remove numOctaves with numeric prefix and letter tail', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="128abc"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove numOctaves with junk tail', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="1junk"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
+        });
+
+        it('should remove baseFrequency with numeric prefix and letter tail', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="64invalid"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with foo tail', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05foo"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with exponent tail', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="1e2junk"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        // --- Positive: correct exponential notation ---
+
+        it('should accept numOctaves with exponential notation', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="1e1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'numOctaves', '1e1');
+        });
+
+        it('should accept baseFrequency with exponential notation', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="1.5e-3"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '1.5e-3');
+        });
+
+        it('should accept baseFrequency with uppercase E exponential notation', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="2E-4"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '2E-4');
+        });
+
+        // --- Negative: incorrect exponential notation ---
+
+        it('should remove baseFrequency with incomplete exponent', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="1e"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with exponent missing number', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="e2"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with exponent sign only', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="1e-"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        // --- Positive: baseFrequency comma-wsp separation ---
+
+        it('should accept baseFrequency with comma separator', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05,0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05,0.1');
+        });
+
+        it('should accept baseFrequency with comma and spaces', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05 , 0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrKept(result, 'feTurbulence', 'baseFrequency', '0.05 , 0.1');
+        });
+
+        // --- Negative: incorrect commas and separators ---
+
+        it('should remove baseFrequency with double comma', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05,,0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with comma and space comma', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.05 , , 0.1"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove baseFrequency with three comma-separated components', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="0.01,0.02,0.03"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        // --- Negative: values out of range ---
+
+        it('should remove baseFrequency at max boundary exceeded', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence baseFrequency="64.0001"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'baseFrequency');
+        });
+
+        it('should remove numOctaves at max boundary exceeded', function () {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter><feTurbulence numOctaves="32.0001"/></filter></svg>';
+            const result = sanitizeSvgContent(svg);
+            assertAttrRemoved(result, 'feTurbulence', 'numOctaves');
         });
 
         it('should remove empty baseFrequency', function () {
