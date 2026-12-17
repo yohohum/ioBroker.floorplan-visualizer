@@ -535,7 +535,7 @@ class FloorplanVisualizer extends utils.Adapter {
         } catch (e) {
             baseDir = '/opt/iobroker/iobroker-data';
         }
-        const dir = path.join(baseDir, 'floorplan-visualizer.0', 'uploads');
+        const dir = path.join(baseDir, 'floorplan-visualizer.0', 'files');
         try {
             if (!fs.existsSync(dir)) {
                 fs.mkdirSync(dir, { recursive: true });
@@ -1955,6 +1955,33 @@ class FloorplanVisualizer extends utils.Adapter {
         // the upload directory. No arbitrary filesystem access is exposed.
         app.use('/uploads', (req, res, next) => {
             const relative = req.path.slice('/uploads'.length).replace(/^\/+/, '').replace(/\\/g, '/');
+            const target = path.resolve(self.uploadDir, relative === '' ? '.' : relative);
+            const uploadRoot = path.resolve(self.uploadDir);
+            if (target !== uploadRoot && !target.startsWith(uploadRoot + path.sep)) {
+                return res.status(404).send('Not found');
+            }
+            try {
+                let cursor = uploadRoot;
+                const parts = path.relative(uploadRoot, target).split(path.sep);
+                for (const part of parts) {
+                    if (!part) continue;
+                    cursor = path.join(cursor, part);
+                    const stat = fs.lstatSync(cursor);
+                    if (stat.isSymbolicLink()) {
+                        return res.status(404).send('Not found');
+                    }
+                }
+            } catch (e) {
+                if (e.code !== 'ENOENT') return res.status(404).send('Not found');
+            }
+            next();
+        }, express.static(self.uploadDir, { maxAge: 0 }));
+
+        // Serve /floorplan-visualizer/* from the same upload directory for backward compatibility
+        // with configurations that store image URLs as /floorplan-visualizer/<fileName>.
+        // Same path traversal and symlink protection as the /uploads route.
+        app.use('/floorplan-visualizer', (req, res, next) => {
+            const relative = req.path.slice('/floorplan-visualizer'.length).replace(/^\/+/, '').replace(/\\/g, '/');
             const target = path.resolve(self.uploadDir, relative === '' ? '.' : relative);
             const uploadRoot = path.resolve(self.uploadDir);
             if (target !== uploadRoot && !target.startsWith(uploadRoot + path.sep)) {

@@ -95,6 +95,7 @@ window.__exposed = {
     renderFloorWorkspace: renderFloorWorkspace,
     ensureConfig: ensureConfig,
     showDebug: showDebug,
+    safeUrl: safeUrl,
     get ready() { return socketReady; },
     get state() { return connectionState; },
     get session() { return socketSession; },
@@ -554,5 +555,104 @@ describe('editor.js - initAutoAuth() behavior', function () {
         const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
         assert.notStrictEqual(fwInnerHTML, '',
             'workspace should be rendered even on loadConfig error');
+    });
+});
+
+describe('editor.js - safeUrl() behavior', function () {
+    this.timeout(5000);
+
+    afterEach(function () {
+        sinon.restore();
+    });
+
+    it('safeUrl accepts /floorplan-visualizer/... URLs', function () {
+        const { sandbox } = createSandbox();
+        const result = sandbox.__exposed.safeUrl('/floorplan-visualizer/floor_0_1234567890.png');
+        assert.strictEqual(result, '/floorplan-visualizer/floor_0_1234567890.png');
+    });
+
+    it('safeUrl accepts /uploads/... URLs', function () {
+        const { sandbox } = createSandbox();
+        const result = sandbox.__exposed.safeUrl('/uploads/floor_0_1234567890.png');
+        assert.strictEqual(result, '/uploads/floor_0_1234567890.png');
+    });
+
+    it('safeUrl accepts /icons-mfd-png/... URLs', function () {
+        const { sandbox } = createSandbox();
+        const result = sandbox.__exposed.safeUrl('/icons-mfd-png/light.png');
+        assert.strictEqual(result, '/icons-mfd-png/light.png');
+    });
+
+    it('safeUrl rejects empty string', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl(''), '');
+    });
+
+    it('safeUrl rejects null', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl(null), '');
+    });
+
+    it('safeUrl rejects undefined', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl(undefined), '');
+    });
+
+    it('safeUrl rejects path traversal in /floorplan-visualizer/', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('/floorplan-visualizer/../../../etc/passwd'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('/floorplan-visualizer/..%2F..%2F..%2Fetc%2Fpasswd'), '');
+    });
+
+    it('safeUrl rejects path traversal in /uploads/', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('/uploads/../../../etc/passwd'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('/uploads/..%2F..%2F..%2Fetc%2Fpasswd'), '');
+    });
+
+    it('safeUrl rejects external URLs', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('http://evil.com/a.svg'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('https://evil.com/a.svg'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('//evil.com/a.svg'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('data:image/svg+xml,...'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('javascript:alert(1)'), '');
+    });
+
+    it('safeUrl rejects data: and javascript: schemes', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('data:text/html,<script>alert(1)</script>'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('javascript:alert(1)'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('vbscript:msgbox(1)'), '');
+    });
+
+    it('safeUrl rejects file:// URLs', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('file:///etc/passwd'), '');
+    });
+
+    it('safeUrl rejects arbitrary paths not under allowed prefixes', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('/etc/passwd'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('/some/other/path'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('/floorplan-visualizer/../../../../etc/passwd'), '');
+    });
+
+    it('safeUrl accepts floor image filename pattern', function () {
+        const { sandbox } = createSandbox();
+        const result = sandbox.__exposed.safeUrl('/floorplan-visualizer/floor_0_1234567890.png');
+        assert.strictEqual(result, '/floorplan-visualizer/floor_0_1234567890.png');
+    });
+
+    it('safeUrl accepts uploads image filename pattern', function () {
+        const { sandbox } = createSandbox();
+        const result = sandbox.__exposed.safeUrl('/uploads/floor_0_1234567890.png');
+        assert.strictEqual(result, '/uploads/floor_0_1234567890.png');
+    });
+
+    it('safeUrl rejects uppercase traversal attempts', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.safeUrl('/floorplan-visualizer/..%2F..%2Fetc/passwd'), '');
+        assert.strictEqual(sandbox.__exposed.safeUrl('/FLOORPLAN-VISUALIZER/../../../etc/passwd'), '');
     });
 });

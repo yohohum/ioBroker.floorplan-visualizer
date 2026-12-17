@@ -32,7 +32,7 @@ if(h){const hh=parseInt(h[1],10),s=parseInt(h[2],10),l=parseInt(h[3],10);if(hh<0
 return false;}
 function safeColor(value,def){return typeof value==='string'&&isValidCssColor(value)?value:def;}
 function coordDef(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v:50;}
-function safeUrl(value){if(typeof value!=='string')return'';if(/^\/uploads\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/icons-mfd-png\/[A-Za-z0-9._-]+\.png$/i.test(value))return value;return'';}
+function safeUrl(value){if(typeof value!=='string')return'';if(/^\/uploads\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/floorplan-visualizer\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/icons-mfd-png\/[A-Za-z0-9._-]+\.png$/i.test(value))return value;return'';}
 function safeMfdName(value){if(typeof value!=='string')return'';if(/^[A-Za-z0-9._-]+$/.test(value))return value;return'';}
 function jsHtmlSafe(s){var js=String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,'\\n').replace(/\r/g,'\\r');return js.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split(',');}

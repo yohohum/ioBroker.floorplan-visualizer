@@ -440,7 +440,7 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const png = makeTestPng();
-                const uploadDir = path.resolve(harness.testDir, 'iobroker-data', 'floorplan-visualizer.0', 'uploads');
+                const uploadDir = path.resolve(harness.testDir, 'iobroker-data', 'floorplan-visualizer.0', 'files');
                 if (!fs.existsSync(uploadDir)) {
                     fs.mkdirSync(uploadDir, { recursive: true });
                 }
