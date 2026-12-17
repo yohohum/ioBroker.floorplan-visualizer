@@ -137,6 +137,25 @@ async function assertFileDeleted(fileName) {
     }
 }
 
+/**
+ * Verify a file is present in the real ioBroker FileDB right after write.
+ * Uses the штатный harness objects API (`fileExists`) which checks the
+ * FileDB storage for adapter namespace `floorplan-visualizer` — the exact
+ * namespace used by production `writeFileAsync('floorplan-visualizer', ...)`.
+ * `writeFileAsync` does not create objects DB objects, so checking an object
+ * ID would always return null; `fileExists` is the correct existence check.
+ * Returns false => file missing (test fails); true => exists (success).
+ * Any other error propagates and fails the test.
+ * @param {string} fileName
+ * @returns {Promise<void>}
+ */
+async function assertFileExists(fileName) {
+    const exists = await harness.objects.fileExists('floorplan-visualizer', fileName);
+    if (!exists) {
+        throw new Error(`Expected file ${fileName} to exist after write, but it does not`);
+    }
+}
+
 tests.integration(adapterDir, {
     controllerVersion: '7.2.5',
     defineAdditionalTests({ suite }) {
@@ -503,6 +522,8 @@ tests.integration(adapterDir, {
                 // Write file via the real ioBroker FileDB API (adapter.writeFileAsync),
                 // the same mechanism as the editor's socketWriteFile64.
                 await writeFileViaFdb('test_floor.png', png);
+                // Verify file exists in FileDB before checking HTTP serving
+                await assertFileExists('test_floor.png');
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
@@ -527,6 +548,8 @@ tests.integration(adapterDir, {
 
                 const png = makeTestPng();
                 await writeFileViaFdb('test_floor_backcompat.png', png);
+                // Verify file exists in FileDB before checking HTTP serving
+                await assertFileExists('test_floor_backcompat.png');
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/floorplan-visualizer/test_floor_backcompat.png', {
