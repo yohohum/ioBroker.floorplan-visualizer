@@ -119,16 +119,20 @@ async function deleteFileViaFdb(fileName) {
 }
 
 /**
- * Verify a file is no longer present via the штатный harness objects API.
- * An existing object means the file was not deleted; a missing object
- * (null) confirms deletion. Any other error propagates and fails the test.
+ * Verify a file is no longer present in the real ioBroker FileDB.
+ * Uses the штатный harness objects API (`fileExists`) which checks the
+ * FileDB storage for adapter namespace `floorplan-visualizer` — the exact
+ * namespace used by production `writeFileAsync('floorplan-visualizer', ...)`.
+ * `writeFileAsync` does not create objects DB objects, so checking an object
+ * ID would always return null; `fileExists` is the correct existence check.
+ * Returns true => file still exists (test fails); false => deleted (success).
+ * Any other error propagates and fails the test.
  * @param {string} fileName
  * @returns {Promise<void>}
  */
 async function assertFileDeleted(fileName) {
-    const objectId = `system.adapter.floorplan-visualizer.0.files/${fileName}`;
-    const obj = await harness.objects.getObjectAsync(objectId);
-    if (obj) {
+    const exists = await harness.objects.fileExists('floorplan-visualizer', fileName);
+    if (exists) {
         throw new Error(`Expected file ${fileName} to be deleted, but it still exists`);
     }
 }
