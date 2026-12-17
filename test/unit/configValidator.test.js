@@ -335,6 +335,32 @@ describe('ConfigValidator', function () {
             assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
         });
 
+        it('should accept icon url with /floorplan-visualizer/ double-dot filename', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/floorplan-visualizer/icon..png' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should accept icon url with /uploads/ double-dot filename', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/uploads/image..backup.png' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
         it('should reject /floorplan-visualizer/. as file name', function () {
             const config = getDefaultConfig();
             config.floors.push({
@@ -1034,6 +1060,21 @@ describe('ConfigValidator', function () {
             assert.equal(result.floors[0].icon.kind, 'url');
             assert.equal(result.floors[0].icon.value, '/floorplan-visualizer/floor1.png');
         });
+
+        it('should preserve floor icon url with /floorplan-visualizer/icon..png after sanitizeConfig', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/floorplan-visualizer/icon..png' },
+                layers: [],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            assert.equal(result.floors[0].icon.kind, 'url');
+            assert.equal(result.floors[0].icon.value, '/floorplan-visualizer/icon..png');
+        });
+
 
         it('should sanitize floor icon url /./ to empty value', function () {
             const config = getDefaultConfig();
