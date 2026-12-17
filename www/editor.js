@@ -292,11 +292,13 @@ async function socketReadDir(adapter, dirName) {
 function initAutoAuth() {
     connectSocket();
     checkAuth().then(function(auth) {
-        if (!auth) {
+        if (auth) {
+            loadConfig();
+        } else {
             showDebug('Авторизуйтесь через ioBroker Web Adapter');
+            ensureConfig();
+            renderFloorWorkspace();
         }
-        ensureConfig();
-        renderFloorWorkspace();
     });
 }
 

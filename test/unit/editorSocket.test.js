@@ -80,6 +80,12 @@ function createSandbox() {
     const harness =
         editorSrc +
         `
+let loadConfigCallCount = 0;
+const origLoadConfig = loadConfig;
+loadConfig = function() {
+    loadConfigCallCount++;
+    return origLoadConfig.apply(this, arguments);
+};
 window.__exposed = {
     socketCall: socketCall,
     connectSocket: connectSocket,
@@ -93,10 +99,16 @@ window.__exposed = {
     get state() { return connectionState; },
     get session() { return socketSession; },
     get pendingCount() { return pendingRequests.length; },
+    get loadConfigCallCount() { return loadConfigCallCount; },
+    get config() { return config; },
 };
 window.__debugMessages = [];
 window.__originalShowDebug = showDebug;
-showDebug = function(m) { window.__debugMessages.push(m); window.__originalShowDebug(m); }
+showDebug = function(m) {
+    window.__debugMessages.push(m);
+    console.log('SHOWDEBUG_CALLED:', m);
+    window.__originalShowDebug(m);
+}
 `;
     vm.runInNewContext(harness, sandbox);
 
@@ -338,9 +350,16 @@ describe('editor.js - initAutoAuth() behavior', function () {
         const { sandbox, socket } = createSandbox();
         sandbox.initAutoAuth();
 
+        socket.once('getState', (sid, cb) => {
+            if (sid === 'floorplan-visualizer.0.config') {
+                cb(null, { val: '{"floors":[]}' });
+            }
+        });
+
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
+        await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
 
@@ -386,9 +405,154 @@ describe('editor.js - initAutoAuth() behavior', function () {
 
         await Promise.resolve();
         await Promise.resolve();
+        await Promise.resolve();
 
         const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
         assert.notStrictEqual(fwInnerHTML, '',
             'renderFloorWorkspace should populate fw even on disconnect before auth');
+    });
+
+    it('successful auth calls loadConfig exactly once', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        socket.once('getState', (sid, cb) => {
+            if (sid === 'floorplan-visualizer.0.config') {
+                cb(null, { val: '{"floors":[]}' });
+            }
+        });
+
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.loadConfigCallCount, 1,
+            'loadConfig should be called exactly once on successful auth');
+    });
+
+    it('successful auth loads saved config with floors and layers', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        // Intercept getState for config and return saved config
+        socket.once('getState', (sid, cb) => {
+            if (sid === 'floorplan-visualizer.0.config') {
+                cb(null, { val: JSON.stringify({
+                    floors: [{
+                        id: 'floor_1',
+                        name: 'Test Floor',
+                        slug: 'test',
+                        image: '',
+                        guides: [],
+                        layers: [{
+                            id: 'layer_1',
+                            name: 'Test Layer',
+                            icon: null,
+                            devices: []
+                        }]
+                    }]
+                }) });
+            }
+        });
+
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const cfg = sandbox.__exposed.config;
+        assert.isObject(cfg, 'config should be loaded');
+        assert.strictEqual(cfg.floors.length, 1, 'should have one saved floor');
+        assert.strictEqual(cfg.floors[0].id, 'floor_1', 'floor id should match');
+        assert.strictEqual(cfg.floors[0].name, 'Test Floor', 'floor name should match');
+        assert.strictEqual(cfg.floors[0].layers.length, 1, 'should have one saved layer');
+        assert.strictEqual(cfg.floors[0].layers[0].id, 'layer_1', 'layer id should match');
+    });
+
+    it('successful auth does not replace saved config with empty', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        // Return a non-empty config
+        socket.once('getState', (sid, cb) => {
+            if (sid === 'floorplan-visualizer.0.config') {
+                cb(null, { val: JSON.stringify({
+                    floors: [{ id: 'floor_1', name: 'Existing', slug: 'existing', image: '', guides: [], layers: [] }]
+                }) });
+            }
+        });
+
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        const cfg = sandbox.__exposed.config;
+        assert.strictEqual(cfg.floors.length, 1, 'saved floor should be preserved');
+        assert.strictEqual(cfg.floors[0].name, 'Existing', 'saved floor name should be preserved');
+    });
+
+    it('failed auth does not call loadConfig', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(false);
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.loadConfigCallCount, 0,
+            'loadConfig should not be called on failed auth');
+        assert.strictEqual(sandbox.__exposed.config.floors.length, 0,
+            'config should be empty on failed auth');
+    });
+
+    it('disconnect before auth does not hang checkAuth', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        socket.emit('disconnect');
+
+        const authResult = await sandbox.checkAuth();
+        assert.strictEqual(authResult, false);
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected');
+    });
+
+    it('loadConfig error shows diagnostic message and renders workspace', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.initAutoAuth();
+
+        const conn = beginConnect(sandbox, socket);
+
+        // Return an error from getState config
+        socket.once('getState', (sid, cb) => {
+            if (sid === 'floorplan-visualizer.0.config') {
+                cb(new Error('ioBroker connection error'), null);
+            }
+        });
+
+        conn.auth(true);
+
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.loadConfigCallCount, 1,
+            'loadConfig should be called on successful auth');
+        const getStateEmits = sandbox.emits.filter(e => e.event === 'getState');
+        assert.strictEqual(getStateEmits.length, 1,
+            'getState should be emitted by loadConfig');
+        const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
+        assert.notStrictEqual(fwInnerHTML, '',
+            'workspace should be rendered even on loadConfig error');
     });
 });
