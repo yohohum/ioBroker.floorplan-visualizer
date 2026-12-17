@@ -441,7 +441,19 @@ tests.integration(adapterDir, {
 
                 const png = makeTestPng();
                 // Write file via ioBroker FileDB API (same mechanism as editor's socketWriteFile64)
-                await harness.adapter.writeFileAsync('floorplan-visualizer', 'test_floor.png', png);
+                await harness.objects.setObject('system.adapter.floorplan-visualizer.0.files/test_floor.png', {
+                    type: 'file',
+                    common: {
+                        name: 'test_floor.png',
+                        role: 'file',
+                        size: png.length
+                    },
+                    native: {}
+                });
+                await harness.states.setState('system.adapter.floorplan-visualizer.0.files/test_floor.png', {
+                    val: png.toString('base64'),
+                    ack: true
+                });
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
@@ -465,7 +477,19 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const png = makeTestPng();
-                await harness.adapter.writeFileAsync('floorplan-visualizer', 'test_floor_backcompat.png', png);
+                await harness.objects.setObject('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png', {
+                    type: 'file',
+                    common: {
+                        name: 'test_floor_backcompat.png',
+                        role: 'file',
+                        size: png.length
+                    },
+                    native: {}
+                });
+                await harness.states.setState('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png', {
+                    val: png.toString('base64'),
+                    ack: true
+                });
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/floorplan-visualizer/test_floor_backcompat.png', {
