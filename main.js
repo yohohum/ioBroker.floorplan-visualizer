@@ -1976,11 +1976,12 @@ class FloorplanVisualizer extends utils.Adapter {
             // Read file from ioBroker FileDB
             Promise.resolve()
                 .then(() => self.readFileAsync('floorplan-visualizer', relative))
-                .then(content => {
+                .then(result => {
+                    const content = result && result.file;
                     if (content === null || content === undefined) {
                         return res.status(404).send('Not found');
                     }
-                    // Detect MIME type
+                    // Detect MIME type from file extension
                     const ext = path.extname(relative).toLowerCase();
                     const mimeTypes = {
                         '.png': 'image/png',
@@ -1991,7 +1992,8 @@ class FloorplanVisualizer extends utils.Adapter {
                         '.webp': 'image/webp',
                         '.ico': 'image/x-icon',
                     };
-                    res.set('Content-Type', mimeTypes[ext] || 'application/octet-stream');
+                    const mimeType = result.mimeType || mimeTypes[ext] || 'application/octet-stream';
+                    res.set('Content-Type', mimeType);
                     res.set('Cache-Control', 'max-age=0');
                     res.send(content);
                 })
