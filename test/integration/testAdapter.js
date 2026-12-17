@@ -12,6 +12,8 @@ const axios = require('axios');
 
 const adapterDir = path.join(__dirname, '..', '..');
 
+let harness;
+
 /**
  * CRC32 implementation (table-based, no external dependencies).
  * Computes the standard CRC-32 (ISO 3309) used by PNG chunks.
@@ -76,11 +78,35 @@ function makeTestPng() {
     return Buffer.concat([PNG_SIGNATURE, ihdrChunk, idatChunk, iendChunk]);
 }
 
+async function writeFileViaFdb(adapterName, fileName, data) {
+    await new Promise((resolve, reject) => {
+        harness.sendTo(adapterName, 'writeFile', {
+            adapterName,
+            fileName,
+            data: data.toString('base64'),
+        }, (res) => {
+            if (res && res.success) return resolve();
+            reject(new Error(res && res.error ? res.error : `writeFile ${fileName} failed`));
+        });
+    });
+}
+
+async function deleteFileViaFdb(adapterName, fileName) {
+    await new Promise((resolve) => {
+        harness.sendTo(adapterName, 'deleteFile', {
+            adapterName,
+            fileName,
+        }, (res) => {
+            resolve(res && res.success);
+        });
+    }).catch(() => {
+    });
+}
+
 tests.integration(adapterDir, {
     controllerVersion: '7.2.5',
     defineAdditionalTests({ suite }) {
         suite('Floorplan Visualizer - Integration Tests', (getHarness) => {
-            let harness;
 
             before(async function () {
                 this.timeout(120000);
@@ -440,20 +466,9 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const png = makeTestPng();
-                // Write file via ioBroker FileDB API (same mechanism as editor's socketWriteFile64)
-                await harness.objects.setObject('system.adapter.floorplan-visualizer.0.files/test_floor.png', {
-                    type: 'file',
-                    common: {
-                        name: 'test_floor.png',
-                        role: 'file',
-                        size: png.length
-                    },
-                    native: {}
-                });
-                await harness.states.setState('system.adapter.floorplan-visualizer.0.files/test_floor.png', {
-                    val: png.toString('base64'),
-                    ack: true
-                });
+                // Write file via the real ioBroker FileDB API (adapter.writeFileAsync),
+                // the same mechanism as the editor's socketWriteFile64.
+                await writeFileViaFdb('floorplan-visualizer', 'test_floor.png', png);
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
@@ -466,8 +481,7 @@ tests.integration(adapterDir, {
                     // Verify byte-for-byte match
                     assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
-                    try { await harness.objects.delObject('system.adapter.floorplan-visualizer.0.files/test_floor.png'); } catch (_) { /* ignore */ }
-                    try { await harness.states.delState('system.adapter.floorplan-visualizer.0.files/test_floor.png'); } catch (_) { /* ignore */ }
+                    await deleteFileViaFdb('floorplan-visualizer', 'test_floor.png');
                 }
             });
 
@@ -477,19 +491,7 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const png = makeTestPng();
-                await harness.objects.setObject('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png', {
-                    type: 'file',
-                    common: {
-                        name: 'test_floor_backcompat.png',
-                        role: 'file',
-                        size: png.length
-                    },
-                    native: {}
-                });
-                await harness.states.setState('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png', {
-                    val: png.toString('base64'),
-                    ack: true
-                });
+                await writeFileViaFdb('floorplan-visualizer', 'test_floor_backcompat.png', png);
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/floorplan-visualizer/test_floor_backcompat.png', {
@@ -500,8 +502,7 @@ tests.integration(adapterDir, {
                     assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
                     assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
-                    try { await harness.objects.delObject('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png'); } catch (_) { /* ignore */ }
-                    try { await harness.states.delState('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png'); } catch (_) { /* ignore */ }
+                    await deleteFileViaFdb('floorplan-visualizer', 'test_floor_backcompat.png');
                 }
             });
 

@@ -115,6 +115,7 @@ class FloorplanVisualizer extends utils.Adapter {
         this.on('unload', this.onUnload.bind(this));
         this.on('objectChange', this.onObjectChange.bind(this));
         this.on('stateChange', this.onStateChange.bind(this));
+        this.on('message', this.onMessage.bind(this));
     }
 
     /**
@@ -376,6 +377,34 @@ class FloorplanVisualizer extends utils.Adapter {
         // Only 'switch' type devices are controllable in presentation mode
         // 'indicator' and 'value' are read-only
         return deviceType === 'switch';
+    }
+
+    async onMessage(obj) {
+        if (obj.command === 'writeFile') {
+            try {
+                const adapterName = obj.adapterName || this.name;
+                const fileName = obj.fileName;
+                const data = obj.data ? Buffer.from(obj.data, 'base64') : Buffer.alloc(0);
+                await this.writeFileAsync(adapterName, fileName, data);
+                this.sendTo(obj.from, obj.command, { success: true }, obj.callback);
+            } catch (e) {
+                this.log.error(`Message handler error for command writeFile: ${e.message}`);
+                this.sendTo(obj.from, obj.command, { success: false, error: e.message }, obj.callback);
+            }
+            return;
+        }
+        if (obj.command === 'deleteFile') {
+            try {
+                const adapterName = obj.adapterName || this.name;
+                await this.unlinkAsync(adapterName, obj.fileName);
+                this.sendTo(obj.from, obj.command, { success: true }, obj.callback);
+            } catch (e) {
+                this.log.error(`Message handler error for command deleteFile: ${e.message}`);
+                this.sendTo(obj.from, obj.command, { success: false, error: e.message }, obj.callback);
+            }
+            return;
+        }
+        this.sendTo(obj.from, obj.command, { success: false, error: 'command not handled' }, obj.callback);
     }
 
     /**
@@ -1950,9 +1979,10 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // Serve uploaded files from ioBroker FileDB via /uploads/* and /floorplan-visualizer/*
         // Files are stored in ioBroker's FileDB under system.adapter.<adapter>.0.files/*
-        // via socketWriteFile64() / writeFileAsync(). We read them via getStateAsync().
-        // No filesystem access is performed; all file I/O goes through the ioBroker API.
-        async function serveFileFromFileDB(req, res, next) {
+        // via socketWriteFile64() / writeFileAsync(). We read them via the official
+        // readFileAsync() FileDB API (not via getStateAsync()). No filesystem access
+        // is performed; all file I/O goes through the ioBroker API.
+        async function serveFileFromFileDB(req, res) {
             // Extract relative path from URL path
             let relative = req.path.replace(/^\/+/, '');
 
@@ -1974,30 +2004,34 @@ class FloorplanVisualizer extends utils.Adapter {
             }
 
             // Read file from ioBroker FileDB
+            let file;
+            let contentType;
             try {
-                const state = await self.getStateAsync(`system.adapter.floorplan-visualizer.0.files/${relative}`);
-                if (!state || !state.val) {
-                    return res.status(404).send('Not found');
-                }
-                const content = Buffer.from(state.val, 'base64');
-                // Detect MIME type from file extension
-                const ext = path.extname(relative).toLowerCase();
-                const mimeTypes = {
-                    '.png': 'image/png',
-                    '.jpg': 'image/jpeg',
-                    '.jpeg': 'image/jpeg',
-                    '.gif': 'image/gif',
-                    '.svg': 'image/svg+xml',
-                    '.webp': 'image/webp',
-                    '.ico': 'image/x-icon',
-                };
-                res.set('Content-Type', mimeTypes[ext] || 'application/octet-stream');
-                res.set('Cache-Control', 'max-age=0');
-                res.send(content);
+                const result = await self.readFileAsync('floorplan-visualizer', relative);
+                file = result && result.file;
+                contentType = result && result.contentType;
             } catch (e) {
                 self.log.debug(`File read error for ${relative}: ${e.message}`);
-                res.status(404).send('Not found');
+                return res.status(404).send('Not found');
             }
+            if (!file || file.length === 0) {
+                return res.status(404).send('Not found');
+            }
+
+            const ext = path.extname(relative).toLowerCase();
+            const mimeTypes = {
+                '.png': 'image/png',
+                '.jpg': 'image/jpeg',
+                '.jpeg': 'image/jpeg',
+                '.gif': 'image/gif',
+                '.svg': 'image/svg+xml',
+                '.webp': 'image/webp',
+                '.ico': 'image/x-icon',
+            };
+            const mime = contentType || mimeTypes[ext] || 'application/octet-stream';
+            res.set('Content-Type', mime);
+            res.set('Cache-Control', 'max-age=0');
+            res.send(file);
         }
 
         // Serve uploaded files via both URL prefixes for backward compatibility
