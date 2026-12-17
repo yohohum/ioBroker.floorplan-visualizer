@@ -309,6 +309,33 @@ describe('ConfigValidator', function () {
             assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
         });
 
+        it('should accept icon url with /floorplan-visualizer/ path', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/floorplan-visualizer/floor1.png' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject dangerous /floorplan-visualizer/ path traversal', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/floorplan-visualizer/../../etc/passwd' },
+                layers: [],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('.value') && e.message.includes('URL')));
+        });
+
         it('should reject MFD icon name with quotes and JavaScript', function () {
             const config = getDefaultConfig();
             config.floors.push({
@@ -925,6 +952,20 @@ describe('ConfigValidator', function () {
             assert.equal(result.floors[0].icon.value, '');
         });
 
+        it('should preserve floor icon url with /floorplan-visualizer/ path after sanitizeConfig', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                icon: { kind: 'url', value: '/floorplan-visualizer/floor1.png' },
+                layers: [],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            assert.equal(result.floors[0].icon.kind, 'url');
+            assert.equal(result.floors[0].icon.value, '/floorplan-visualizer/floor1.png');
+        });
+
         it('should sanitize MFD icon with unsafe name to empty value', function () {
             const config = getDefaultConfig();
             config.floors.push({
@@ -1107,6 +1148,44 @@ describe('ConfigValidator', function () {
             assert.deepEqual(device.icon.slots, { on: { kind: 'url', value: '/uploads/on.png' }, off: { kind: 'url', value: '/uploads/off.png' } });
         });
 
+        it('should preserve device icon url with /floorplan-visualizer/ path after sanitizeConfig', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'url',
+                            value: '/floorplan-visualizer/custom.png',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: '/floorplan-visualizer/on.png' }, off: { kind: 'url', value: '/floorplan-visualizer/off.png' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = sanitizeConfig(config);
+            const device = result.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'url');
+            assert.equal(device.icon.value, '/floorplan-visualizer/custom.png');
+            assert.equal(device.icon.size, 48);
+            assert.equal(device.icon.opacity, 1);
+            assert.deepEqual(device.icon.slots, { on: { kind: 'url', value: '/floorplan-visualizer/on.png' }, off: { kind: 'url', value: '/floorplan-visualizer/off.png' } });
+        });
+
         it('should sanitize malicious device icon slots to empty values', function () {
             const config = getDefaultConfig();
             config.floors.push({
@@ -1189,6 +1268,50 @@ describe('ConfigValidator', function () {
             assert.deepEqual(device.icon.color, { on: '#ffffff', off: '#000000', min: '#000000', norm: '#ffffff', max: '#000000' });
             assert.deepEqual(device.icon.border, { on: '#000000', off: '#ffffff', min: '#ffffff', norm: '#000000', max: '#ffffff' });
             assert.deepEqual(device.icon.slots, { on: { kind: 'emoji', value: '🔆' }, off: { kind: 'emoji', value: '🌑' } });
+        });
+
+        it('should preserve /floorplan-visualizer/ icon url through validate-sanitize-validate cycle', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'url',
+                            value: '/floorplan-visualizer/custom.png',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: '/floorplan-visualizer/on.png' }, off: { kind: 'url', value: '/floorplan-visualizer/off.png' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            // Step 1: validate
+            const validation = validateConfig(config);
+            assert.isTrue(validation.isValid(), `Initial validation failed: ${JSON.stringify(validation.errors)}`);
+            // Step 2: sanitize
+            const sanitized = sanitizeConfig(config);
+            // Step 3: validate again
+            const revalidation = validateConfig(sanitized);
+            assert.isTrue(revalidation.isValid(), `Re-validation after sanitize failed: ${JSON.stringify(revalidation.errors)}`);
+            // Step 4: verify all fields preserved
+            const device = sanitized.floors[0].layers[0].devices[0];
+            assert.equal(device.icon.kind, 'url');
+            assert.equal(device.icon.value, '/floorplan-visualizer/custom.png');
+            assert.deepEqual(device.icon.slots, { on: { kind: 'url', value: '/floorplan-visualizer/on.png' }, off: { kind: 'url', value: '/floorplan-visualizer/off.png' } });
         });
     });
 
@@ -1644,6 +1767,72 @@ describe('ConfigValidator', function () {
                             color: { on: '#000', off: '#000' },
                             border: { on: '#000', off: '#000' },
                             slots: { on: { kind: 'mfd', value: '../etc/passwd' } }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isFalse(result.isValid());
+            assert.isTrue(result.errors.some(e => e.path.includes('slots') && e.path.includes('value')));
+        });
+
+        it('should accept device icon with /floorplan-visualizer/ url value', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'url',
+                            value: '/floorplan-visualizer/floor_0.png',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#000' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' }
+                        }
+                    }]
+                }],
+                guides: []
+            });
+            const result = validateConfig(config);
+            assert.isTrue(result.isValid(), `Validation errors: ${JSON.stringify(result.errors)}`);
+        });
+
+        it('should reject device icon slot url with /floorplan-visualizer/ path traversal', function () {
+            const config = getDefaultConfig();
+            config.floors.push({
+                id: 'floor_1',
+                name: 'Test',
+                layers: [{
+                    id: 'layer_1',
+                    name: 'Test',
+                    devices: [{
+                        id: 'dev_1',
+                        name: 'Test Device',
+                        objType: 'switch',
+                        stateIds: ['test'],
+                        x: 50,
+                        y: 50,
+                        icon: {
+                            kind: 'emoji',
+                            value: '💡',
+                            size: 48,
+                            opacity: 1,
+                            bg: { on: '#fff', off: '#fff' },
+                            color: { on: '#000', off: '#000' },
+                            border: { on: '#000', off: '#000' },
+                            slots: { on: { kind: 'url', value: '/floorplan-visualizer/../../etc/passwd' } }
                         }
                     }]
                 }],
