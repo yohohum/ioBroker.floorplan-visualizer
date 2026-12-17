@@ -411,16 +411,6 @@ class FloorplanVisualizer extends utils.Adapter {
             }
             return;
         }
-        if (obj.command === 'readFile') {
-            try {
-                const adapterName = msg && msg.adapterName || this.namespace;
-                const result = await this.readFileAsync(adapterName, msg && msg.fileName);
-                this.sendTo(obj.from, obj.command, { success: true, file: result.file, mimeType: result.mimeType }, obj.callback);
-            } catch (e) {
-                this.sendTo(obj.from, obj.command, { success: false, error: e.message }, obj.callback);
-            }
-            return;
-        }
         this.sendTo(obj.from, obj.command, { success: false, error: 'command not handled' }, obj.callback);
     }
 

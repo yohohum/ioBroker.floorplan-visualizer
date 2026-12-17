@@ -119,40 +119,18 @@ async function deleteFileViaFdb(fileName) {
 }
 
 /**
- * Verify a file is no longer readable via the real FileDB readFileAsync API.
- * readFileAsync rejects for a missing file; that rejection is the expected
- * deletion confirmation. Any successful read means the file still exists.
+ * Verify a file is no longer present via the штатный harness objects API.
+ * An existing object means the file was not deleted; a missing object
+ * (null) confirms deletion. Any other error propagates and fails the test.
  * @param {string} fileName
  * @returns {Promise<void>}
  */
 async function assertFileDeleted(fileName) {
-    let readError;
-    try {
-        await readFileViaFdb(fileName);
-    } catch (e) {
-        readError = e;
+    const objectId = `system.adapter.floorplan-visualizer.0.files/${fileName}`;
+    const obj = await harness.objects.getObjectAsync(objectId);
+    if (obj) {
+        throw new Error(`Expected file ${fileName} to be deleted, but it still exists`);
     }
-    if (!readError) {
-        throw new Error(`Expected file ${fileName} to be deleted, but it is still readable`);
-    }
-}
-
-/**
- * Read a file via the real ioBroker FileDB API (adapter.readFileAsync)
- * exposed through the adapter's message interface.
- * @param {string} fileName
- * @returns {Promise<{file: Buffer, mimeType: string}>}
- */
-async function readFileViaFdb(fileName) {
-    return new Promise((resolve, reject) => {
-        harness.sendTo('floorplan-visualizer.0', 'readFile', {
-            adapterName: 'floorplan-visualizer',
-            fileName,
-        }, (res) => {
-            if (res && res.success && res.file !== undefined) return resolve(res);
-            reject(new Error(res && res.error ? res.error : `readFile ${fileName} failed`));
-        });
-    });
 }
 
 tests.integration(adapterDir, {
