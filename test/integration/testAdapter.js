@@ -101,19 +101,57 @@ async function writeFileViaFdb(fileName, data) {
 
 /**
  * Delete a file through the real ioBroker FileDB API (adapter.unlinkAsync)
- * via the adapter's message interface. Single send, best-effort cleanup.
+ * via the adapter's message interface. Rejects on unsuccessful response or
+ * error; does not swallow deletion errors.
  * @param {string} fileName
  * @returns {Promise<void>}
  */
 async function deleteFileViaFdb(fileName) {
-    await new Promise((resolve) => {
+    await new Promise((resolve, reject) => {
         harness.sendTo('floorplan-visualizer.0', 'deleteFile', {
             adapterName: 'floorplan-visualizer',
             fileName,
         }, (res) => {
-            resolve(res && res.success);
+            if (res && res.success) return resolve();
+            reject(new Error(res && res.error ? res.error : `deleteFile ${fileName} failed`));
         });
-    }).catch(() => {
+    });
+}
+
+/**
+ * Verify a file is no longer readable via the real FileDB readFileAsync API.
+ * readFileAsync rejects for a missing file; that rejection is the expected
+ * deletion confirmation. Any successful read means the file still exists.
+ * @param {string} fileName
+ * @returns {Promise<void>}
+ */
+async function assertFileDeleted(fileName) {
+    let readError;
+    try {
+        await readFileViaFdb(fileName);
+    } catch (e) {
+        readError = e;
+    }
+    if (!readError) {
+        throw new Error(`Expected file ${fileName} to be deleted, but it is still readable`);
+    }
+}
+
+/**
+ * Read a file via the real ioBroker FileDB API (adapter.readFileAsync)
+ * exposed through the adapter's message interface.
+ * @param {string} fileName
+ * @returns {Promise<{file: Buffer, mimeType: string}>}
+ */
+async function readFileViaFdb(fileName) {
+    return new Promise((resolve, reject) => {
+        harness.sendTo('floorplan-visualizer.0', 'readFile', {
+            adapterName: 'floorplan-visualizer',
+            fileName,
+        }, (res) => {
+            if (res && res.success && res.file !== undefined) return resolve(res);
+            reject(new Error(res && res.error ? res.error : `readFile ${fileName} failed`));
+        });
     });
 }
 
@@ -496,6 +534,7 @@ tests.integration(adapterDir, {
                     assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
                     await deleteFileViaFdb('test_floor.png');
+                    await assertFileDeleted('test_floor.png');
                 }
             });
 
@@ -517,6 +556,7 @@ tests.integration(adapterDir, {
                     assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
                     await deleteFileViaFdb('test_floor_backcompat.png');
+                    await assertFileDeleted('test_floor_backcompat.png');
                 }
             });
 
