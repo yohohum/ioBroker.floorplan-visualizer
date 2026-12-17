@@ -1950,61 +1950,57 @@ class FloorplanVisualizer extends utils.Adapter {
 
         // Serve uploaded files from ioBroker FileDB via /uploads/* and /floorplan-visualizer/*
         // Files are stored in ioBroker's FileDB under system.adapter.<adapter>.0.files/*
-        // via socketWriteFile64() / writeFileAsync(). We read them via readFileAsync().
+        // via socketWriteFile64() / writeFileAsync(). We read them via getStateAsync().
         // No filesystem access is performed; all file I/O goes through the ioBroker API.
-        function serveFileFromFileDB(req, res, next) {
+        async function serveFileFromFileDB(req, res, next) {
             // Extract relative path from URL path
             let relative = req.path.replace(/^\/+/, '');
-            
-            // Remove mount prefix if Express hasn't stripped it
+
+            // Remove mount prefix
             if (relative.startsWith('uploads/')) {
                 relative = relative.slice('uploads/'.length);
             } else if (relative.startsWith('floorplan-visualizer/')) {
                 relative = relative.slice('floorplan-visualizer/'.length);
             }
-            
+
             // Security: reject empty, path traversal, backslashes
             if (!relative || relative.includes('..') || relative.includes('\\')) {
                 return res.status(404).send('Not found');
             }
-            
+
             // Reject URLs with encoded traversal sequences
             if (relative.includes('%2e') || relative.includes('%2E') || relative.includes('%5c') || relative.includes('%5C')) {
                 return res.status(404).send('Not found');
             }
-            
+
             // Read file from ioBroker FileDB
-            Promise.resolve()
-                .then(() => self.readFileAsync('floorplan-visualizer', relative))
-                .then(result => {
-                    const content = result && result.file;
-                    if (content === null || content === undefined) {
-                        return res.status(404).send('Not found');
-                    }
-                    // Detect MIME type from file extension
-                    const ext = path.extname(relative).toLowerCase();
-                    const mimeTypes = {
-                        '.png': 'image/png',
-                        '.jpg': 'image/jpeg',
-                        '.jpeg': 'image/jpeg',
-                        '.gif': 'image/gif',
-                        '.svg': 'image/svg+xml',
-                        '.webp': 'image/webp',
-                        '.ico': 'image/x-icon',
-                    };
-                    const mimeType = result.mimeType || mimeTypes[ext] || 'application/octet-stream';
-                    res.set('Content-Type', mimeType);
-                    res.set('Cache-Control', 'max-age=0');
-                    res.send(content);
-                })
-                .catch(e => {
-                    // Any error reading the file means it doesn't exist or can't be read
-                    self.log.debug(`File read error for ${relative}: ${e.message}`);
-                    res.status(404).send('Not found');
-                });
+            try {
+                const state = await self.getStateAsync(`system.adapter.floorplan-visualizer.0.files/${relative}`);
+                if (!state || !state.val) {
+                    return res.status(404).send('Not found');
+                }
+                const content = Buffer.from(state.val, 'base64');
+                // Detect MIME type from file extension
+                const ext = path.extname(relative).toLowerCase();
+                const mimeTypes = {
+                    '.png': 'image/png',
+                    '.jpg': 'image/jpeg',
+                    '.jpeg': 'image/jpeg',
+                    '.gif': 'image/gif',
+                    '.svg': 'image/svg+xml',
+                    '.webp': 'image/webp',
+                    '.ico': 'image/x-icon',
+                };
+                res.set('Content-Type', mimeTypes[ext] || 'application/octet-stream');
+                res.set('Cache-Control', 'max-age=0');
+                res.send(content);
+            } catch (e) {
+                self.log.debug(`File read error for ${relative}: ${e.message}`);
+                res.status(404).send('Not found');
+            }
         }
 
-        // Replace express.static handlers with FileDB-based handler for both URL prefixes
+        // Serve uploaded files via both URL prefixes for backward compatibility
         app.use('/uploads', serveFileFromFileDB);
         app.use('/floorplan-visualizer', serveFileFromFileDB);
 
