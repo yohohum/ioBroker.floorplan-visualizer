@@ -85,7 +85,8 @@ class FloorplanVisualizer extends utils.Adapter {
     constructor(options = {}) {
         super({
             ...options,
-            name: 'floorplan-visualizer'
+            name: 'floorplan-visualizer',
+            common: options.common ?? { messagebox: true },
         });
 
         /** @type {http.Server|null} */

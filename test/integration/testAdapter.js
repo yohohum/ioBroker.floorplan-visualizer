@@ -78,29 +78,59 @@ function makeTestPng() {
     return Buffer.concat([PNG_SIGNATURE, ihdrChunk, idatChunk, iendChunk]);
 }
 
+async function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Send a command to the adapter via its message interface and wait for the
+ * response. Retries a few times because the adapter's messagebox subscriber
+ * may not be fully connected right after the adapter has reported `alive`.
+ * @param {string} adapterName
+ * @param {string} command
+ * @param {Object} message
+ * @param {number} [timeoutMs]
+ * @returns {Promise<Object>} the response object
+ */
+async function sendCommandViaFdb(adapterName, command, message, timeoutMs = 15000) {
+    const start = Date.now();
+    let lastErr;
+    while (Date.now() - start < timeoutMs) {
+        try {
+            return await new Promise((resolve, reject) => {
+                harness.sendTo(adapterName, command, message, (res) => {
+                    if (res && res.success) return resolve(res);
+                    reject(new Error(res && res.error ? res.error : `${command} failed`));
+                });
+                // If the adapter does not respond within one tick, the
+                // messagebox subscriber may not be ready yet -> retry below.
+                setTimeout(() => reject(new Error(`${command} timeout`)), 1000);
+            });
+        } catch (e) {
+            lastErr = e;
+            await sleep(500);
+        }
+    }
+    throw lastErr || new Error(`${command} timed out`);
+}
+
 async function writeFileViaFdb(adapterName, fileName, data) {
-    await new Promise((resolve, reject) => {
-        harness.sendTo(adapterName, 'writeFile', {
-            adapterName,
-            fileName,
-            data: data.toString('base64'),
-        }, (res) => {
-            if (res && res.success) return resolve();
-            reject(new Error(res && res.error ? res.error : `writeFile ${fileName} failed`));
-        });
+    await sendCommandViaFdb(adapterName, 'writeFile', {
+        adapterName,
+        fileName,
+        data: data.toString('base64'),
     });
 }
 
 async function deleteFileViaFdb(adapterName, fileName) {
-    await new Promise((resolve) => {
-        harness.sendTo(adapterName, 'deleteFile', {
+    try {
+        await sendCommandViaFdb(adapterName, 'deleteFile', {
             adapterName,
             fileName,
-        }, (res) => {
-            resolve(res && res.success);
         });
-    }).catch(() => {
-    });
+    } catch (_) {
+        // Cleanup is best-effort; the test DB is reset between tests anyway.
+    }
 }
 
 tests.integration(adapterDir, {
