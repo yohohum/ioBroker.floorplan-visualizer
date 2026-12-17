@@ -78,59 +78,43 @@ function makeTestPng() {
     return Buffer.concat([PNG_SIGNATURE, ihdrChunk, idatChunk, iendChunk]);
 }
 
-async function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
- * Send a command to the adapter via its message interface and wait for the
- * response. Retries a few times because the adapter's messagebox subscriber
- * may not be fully connected right after the adapter has reported `alive`.
- * @param {string} adapterName
- * @param {string} command
- * @param {Object} message
- * @param {number} [timeoutMs]
- * @returns {Promise<Object>} the response object
+ * Send a single command to the adapter instance via its message interface and
+ * wait for one response. No retries: the adapter's messagebox subscriber is
+ * ready once the adapter has reported `alive`.
+ * @param {string} fileName
+ * @param {Buffer} data
+ * @returns {Promise<void>}
  */
-async function sendCommandViaFdb(adapterName, command, message, timeoutMs = 15000) {
-    const start = Date.now();
-    let lastErr;
-    while (Date.now() - start < timeoutMs) {
-        try {
-            return await new Promise((resolve, reject) => {
-                harness.sendTo(adapterName, command, message, (res) => {
-                    if (res && res.success) return resolve(res);
-                    reject(new Error(res && res.error ? res.error : `${command} failed`));
-                });
-                // If the adapter does not respond within one tick, the
-                // messagebox subscriber may not be ready yet -> retry below.
-                setTimeout(() => reject(new Error(`${command} timeout`)), 1000);
-            });
-        } catch (e) {
-            lastErr = e;
-            await sleep(500);
-        }
-    }
-    throw lastErr || new Error(`${command} timed out`);
-}
-
-async function writeFileViaFdb(adapterName, fileName, data) {
-    await sendCommandViaFdb(adapterName, 'writeFile', {
-        adapterName,
-        fileName,
-        data: data.toString('base64'),
+async function writeFileViaFdb(fileName, data) {
+    await new Promise((resolve, reject) => {
+        harness.sendTo('floorplan-visualizer.0', 'writeFile', {
+            adapterName: 'floorplan-visualizer',
+            fileName,
+            data: data.toString('base64'),
+        }, (res) => {
+            if (res && res.success) return resolve();
+            reject(new Error(res && res.error ? res.error : `writeFile ${fileName} failed`));
+        });
     });
 }
 
-async function deleteFileViaFdb(adapterName, fileName) {
-    try {
-        await sendCommandViaFdb(adapterName, 'deleteFile', {
-            adapterName,
+/**
+ * Delete a file through the real ioBroker FileDB API (adapter.unlinkAsync)
+ * via the adapter's message interface. Single send, best-effort cleanup.
+ * @param {string} fileName
+ * @returns {Promise<void>}
+ */
+async function deleteFileViaFdb(fileName) {
+    await new Promise((resolve) => {
+        harness.sendTo('floorplan-visualizer.0', 'deleteFile', {
+            adapterName: 'floorplan-visualizer',
             fileName,
+        }, (res) => {
+            resolve(res && res.success);
         });
-    } catch (_) {
-        // Cleanup is best-effort; the test DB is reset between tests anyway.
-    }
+    }).catch(() => {
+    });
 }
 
 tests.integration(adapterDir, {
@@ -498,7 +482,7 @@ tests.integration(adapterDir, {
                 const png = makeTestPng();
                 // Write file via the real ioBroker FileDB API (adapter.writeFileAsync),
                 // the same mechanism as the editor's socketWriteFile64.
-                await writeFileViaFdb('floorplan-visualizer', 'test_floor.png', png);
+                await writeFileViaFdb('test_floor.png', png);
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
@@ -511,7 +495,7 @@ tests.integration(adapterDir, {
                     // Verify byte-for-byte match
                     assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
-                    await deleteFileViaFdb('floorplan-visualizer', 'test_floor.png');
+                    await deleteFileViaFdb('test_floor.png');
                 }
             });
 
@@ -521,7 +505,7 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const png = makeTestPng();
-                await writeFileViaFdb('floorplan-visualizer', 'test_floor_backcompat.png', png);
+                await writeFileViaFdb('test_floor_backcompat.png', png);
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/floorplan-visualizer/test_floor_backcompat.png', {
@@ -532,7 +516,7 @@ tests.integration(adapterDir, {
                     assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
                     assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
-                    await deleteFileViaFdb('floorplan-visualizer', 'test_floor_backcompat.png');
+                    await deleteFileViaFdb('test_floor_backcompat.png');
                 }
             });
 

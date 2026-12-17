@@ -85,8 +85,7 @@ class FloorplanVisualizer extends utils.Adapter {
     constructor(options = {}) {
         super({
             ...options,
-            name: 'floorplan-visualizer',
-            common: options.common ?? { messagebox: true },
+            name: 'floorplan-visualizer'
         });
 
         /** @type {http.Server|null} */
@@ -380,12 +379,19 @@ class FloorplanVisualizer extends utils.Adapter {
         return deviceType === 'switch';
     }
 
+    /**
+     * Handle ioBroker messages. Exposes the official FileDB write/delete API
+     * (writeFileAsync / unlinkAsync) so callers can write/remove files through
+     * the real FileDB chain. FileDB namespace is the adapter instance namespace.
+     * @param {Object} obj ioBroker message object
+     */
     async onMessage(obj) {
+        const msg = obj && obj.message;
         if (obj.command === 'writeFile') {
             try {
-                const adapterName = obj.adapterName || this.name;
-                const fileName = obj.fileName;
-                const data = obj.data ? Buffer.from(obj.data, 'base64') : Buffer.alloc(0);
+                const adapterName = msg && msg.adapterName || this.namespace;
+                const fileName = msg && msg.fileName;
+                const data = msg && msg.data ? Buffer.from(msg.data, 'base64') : Buffer.alloc(0);
                 await this.writeFileAsync(adapterName, fileName, data);
                 this.sendTo(obj.from, obj.command, { success: true }, obj.callback);
             } catch (e) {
@@ -396,8 +402,8 @@ class FloorplanVisualizer extends utils.Adapter {
         }
         if (obj.command === 'deleteFile') {
             try {
-                const adapterName = obj.adapterName || this.name;
-                await this.unlinkAsync(adapterName, obj.fileName);
+                const adapterName = msg && msg.adapterName || this.namespace;
+                await this.unlinkAsync(adapterName, msg && msg.fileName);
                 this.sendTo(obj.from, obj.command, { success: true }, obj.callback);
             } catch (e) {
                 this.log.error(`Message handler error for command deleteFile: ${e.message}`);
@@ -2010,7 +2016,7 @@ class FloorplanVisualizer extends utils.Adapter {
             try {
                 const result = await self.readFileAsync('floorplan-visualizer', relative);
                 file = result && result.file;
-                contentType = result && result.contentType;
+                contentType = result && result.mimeType;
             } catch (e) {
                 self.log.debug(`File read error for ${relative}: ${e.message}`);
                 return res.status(404).send('Not found');
