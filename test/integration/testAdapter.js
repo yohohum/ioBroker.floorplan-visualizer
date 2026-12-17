@@ -522,10 +522,11 @@ tests.integration(adapterDir, {
                 // Write file via the real ioBroker FileDB API (adapter.writeFileAsync),
                 // the same mechanism as the editor's socketWriteFile64.
                 await writeFileViaFdb('test_floor.png', png);
-                // Verify file exists in FileDB before checking HTTP serving
-                await assertFileExists('test_floor.png');
 
                 try {
+                    // Verify file exists in FileDB before checking HTTP serving
+                    await assertFileExists('test_floor.png');
+
                     const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
                         timeout: 10000,
                         responseType: 'arraybuffer'
@@ -548,10 +549,11 @@ tests.integration(adapterDir, {
 
                 const png = makeTestPng();
                 await writeFileViaFdb('test_floor_backcompat.png', png);
-                // Verify file exists in FileDB before checking HTTP serving
-                await assertFileExists('test_floor_backcompat.png');
 
                 try {
+                    // Verify file exists in FileDB before checking HTTP serving
+                    await assertFileExists('test_floor_backcompat.png');
+
                     const response = await axios.get('http://127.0.0.1:8084/floorplan-visualizer/test_floor_backcompat.png', {
                         timeout: 10000,
                         responseType: 'arraybuffer'
