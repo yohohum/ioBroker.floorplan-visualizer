@@ -1948,61 +1948,63 @@ class FloorplanVisualizer extends utils.Adapter {
         };
         app.get('/icons-mfd-png/:name', iconHandler);
 
-        // Static file serving for presentation
-        // Uploaded plans and user icons are served from the same upload directory as the admin app.
-        // express.static resolves requests within the upload directory only (path traversal safe),
-        // but follows symlinks, so we additionally reject any symlinked path to prevent escaping
-        // the upload directory. No arbitrary filesystem access is exposed.
-        app.use('/uploads', (req, res, next) => {
-            const relative = req.path.slice('/uploads'.length).replace(/^\/+/, '').replace(/\\/g, '/');
-            const target = path.resolve(self.uploadDir, relative === '' ? '.' : relative);
-            const uploadRoot = path.resolve(self.uploadDir);
-            if (target !== uploadRoot && !target.startsWith(uploadRoot + path.sep)) {
+        // Serve uploaded files from ioBroker FileDB via /uploads/* and /floorplan-visualizer/*
+        // Files are stored in ioBroker's FileDB under system.adapter.<adapter>.0.files/*
+        // via socketWriteFile64() / writeFileAsync(). We read them via readFileAsync().
+        // No filesystem access is performed; all file I/O goes through the ioBroker API.
+        function serveFileFromFileDB(req, res, next) {
+            // Extract relative path from URL path
+            let relative = req.path.replace(/^\/+/, '');
+            
+            // Remove mount prefix if Express hasn't stripped it
+            if (relative.startsWith('uploads/')) {
+                relative = relative.slice('uploads/'.length);
+            } else if (relative.startsWith('floorplan-visualizer/')) {
+                relative = relative.slice('floorplan-visualizer/'.length);
+            }
+            
+            // Security: reject empty, path traversal, backslashes
+            if (!relative || relative.includes('..') || relative.includes('\\')) {
                 return res.status(404).send('Not found');
             }
-            try {
-                let cursor = uploadRoot;
-                const parts = path.relative(uploadRoot, target).split(path.sep);
-                for (const part of parts) {
-                    if (!part) continue;
-                    cursor = path.join(cursor, part);
-                    const stat = fs.lstatSync(cursor);
-                    if (stat.isSymbolicLink()) {
+            
+            // Reject URLs with encoded traversal sequences
+            if (relative.includes('%2e') || relative.includes('%2E') || relative.includes('%5c') || relative.includes('%5C')) {
+                return res.status(404).send('Not found');
+            }
+            
+            // Read file from ioBroker FileDB
+            Promise.resolve()
+                .then(() => self.readFileAsync('floorplan-visualizer', relative))
+                .then(content => {
+                    if (content === null || content === undefined) {
                         return res.status(404).send('Not found');
                     }
-                }
-            } catch (e) {
-                if (e.code !== 'ENOENT') return res.status(404).send('Not found');
-            }
-            next();
-        }, express.static(self.uploadDir, { maxAge: 0 }));
+                    // Detect MIME type
+                    const ext = path.extname(relative).toLowerCase();
+                    const mimeTypes = {
+                        '.png': 'image/png',
+                        '.jpg': 'image/jpeg',
+                        '.jpeg': 'image/jpeg',
+                        '.gif': 'image/gif',
+                        '.svg': 'image/svg+xml',
+                        '.webp': 'image/webp',
+                        '.ico': 'image/x-icon',
+                    };
+                    res.set('Content-Type', mimeTypes[ext] || 'application/octet-stream');
+                    res.set('Cache-Control', 'max-age=0');
+                    res.send(content);
+                })
+                .catch(e => {
+                    // Any error reading the file means it doesn't exist or can't be read
+                    self.log.debug(`File read error for ${relative}: ${e.message}`);
+                    res.status(404).send('Not found');
+                });
+        }
 
-        // Serve /floorplan-visualizer/* from the same upload directory for backward compatibility
-        // with configurations that store image URLs as /floorplan-visualizer/<fileName>.
-        // Same path traversal and symlink protection as the /uploads route.
-        app.use('/floorplan-visualizer', (req, res, next) => {
-            const relative = req.path.slice('/floorplan-visualizer'.length).replace(/^\/+/, '').replace(/\\/g, '/');
-            const target = path.resolve(self.uploadDir, relative === '' ? '.' : relative);
-            const uploadRoot = path.resolve(self.uploadDir);
-            if (target !== uploadRoot && !target.startsWith(uploadRoot + path.sep)) {
-                return res.status(404).send('Not found');
-            }
-            try {
-                let cursor = uploadRoot;
-                const parts = path.relative(uploadRoot, target).split(path.sep);
-                for (const part of parts) {
-                    if (!part) continue;
-                    cursor = path.join(cursor, part);
-                    const stat = fs.lstatSync(cursor);
-                    if (stat.isSymbolicLink()) {
-                        return res.status(404).send('Not found');
-                    }
-                }
-            } catch (e) {
-                if (e.code !== 'ENOENT') return res.status(404).send('Not found');
-            }
-            next();
-        }, express.static(self.uploadDir, { maxAge: 0 }));
+        // Replace express.static handlers with FileDB-based handler for both URL prefixes
+        app.use('/uploads', serveFileFromFileDB);
+        app.use('/floorplan-visualizer', serveFileFromFileDB);
 
         // Editor files (editor.html, editor.js) are served by the ioBroker Web
         // Adapter via common.localLinks, NOT by this presentation server.

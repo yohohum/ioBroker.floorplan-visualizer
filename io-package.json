@@ -150,5 +150,22 @@
   "protectedNative": [],
   "encryptedNative": [],
   "objects": [],
-  "states": []
+  "states": [],
+  "meta": {
+    "objects": {
+      "system.adapter.%INSTANCE%.files.*": {
+        "type": "file",
+        "name": {
+          "en": "File: %",
+          "de": "Datei: %",
+          "ru": "Файл: %"
+        },
+        "role": "file",
+        "read": true,
+        "write": true,
+        "create": true,
+        "delete": true
+      }
+    }
+  }
 }

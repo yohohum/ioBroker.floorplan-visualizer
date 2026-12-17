@@ -440,12 +440,20 @@ tests.integration(adapterDir, {
                 assert.isTrue(presReady, 'Presentation server should be ready');
 
                 const png = makeTestPng();
-                const uploadDir = path.resolve(harness.testDir, 'iobroker-data', 'floorplan-visualizer.0', 'files');
-                if (!fs.existsSync(uploadDir)) {
-                    fs.mkdirSync(uploadDir, { recursive: true });
-                }
-                const filePath = path.join(uploadDir, 'test_floor.png');
-                fs.writeFileSync(filePath, png);
+                // Write file via ioBroker FileDB API (same mechanism as editor's socketWriteFile64)
+                await harness.objects.setObject('system.adapter.floorplan-visualizer.0.files/test_floor.png', {
+                    type: 'file',
+                    common: {
+                        name: 'test_floor.png',
+                        role: 'file',
+                        size: png.length
+                    },
+                    native: {}
+                });
+                await harness.states.setState('system.adapter.floorplan-visualizer.0.files/test_floor.png', {
+                    val: png.toString('base64'),
+                    ack: true
+                });
 
                 try {
                     const response = await axios.get('http://127.0.0.1:8084/uploads/test_floor.png', {
@@ -455,8 +463,45 @@ tests.integration(adapterDir, {
                     assert.equal(response.status, 200, 'Presentation server should serve uploaded file');
                     assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
                     assert.isTrue(Buffer.isBuffer(response.data), 'Response data should be a buffer');
+                    // Verify byte-for-byte match
+                    assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
                 } finally {
-                    try { fs.unlinkSync(filePath); } catch (_) { /* ignore */ }
+                    try { await harness.objects.delObject('system.adapter.floorplan-visualizer.0.files/test_floor.png'); } catch (_) { /* ignore */ }
+                    try { await harness.states.delState('system.adapter.floorplan-visualizer.0.files/test_floor.png'); } catch (_) { /* ignore */ }
+                }
+            });
+
+            it('should serve uploaded file via /floorplan-visualizer/ URL (backward compat)', async function () {
+                this.timeout(30000);
+                const presReady = await waitForServer(8084, 30000);
+                assert.isTrue(presReady, 'Presentation server should be ready');
+
+                const png = makeTestPng();
+                await harness.objects.setObject('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png', {
+                    type: 'file',
+                    common: {
+                        name: 'test_floor_backcompat.png',
+                        role: 'file',
+                        size: png.length
+                    },
+                    native: {}
+                });
+                await harness.states.setState('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png', {
+                    val: png.toString('base64'),
+                    ack: true
+                });
+
+                try {
+                    const response = await axios.get('http://127.0.0.1:8084/floorplan-visualizer/test_floor_backcompat.png', {
+                        timeout: 10000,
+                        responseType: 'arraybuffer'
+                    });
+                    assert.equal(response.status, 200, 'Presentation server should serve file via /floorplan-visualizer/');
+                    assert.equal(response.headers['content-type'], 'image/png', 'Content type should be image/png');
+                    assert.deepEqual(response.data, png, 'Response data should match uploaded file byte-for-byte');
+                } finally {
+                    try { await harness.objects.delObject('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png'); } catch (_) { /* ignore */ }
+                    try { await harness.states.delState('system.adapter.floorplan-visualizer.0.files/test_floor_backcompat.png'); } catch (_) { /* ignore */ }
                 }
             });
 
@@ -483,18 +528,20 @@ tests.integration(adapterDir, {
                 const malicious = [
                     '/uploads/../../etc/passwd',
                     '/uploads/../test_floor.png',
-                    '/uploads/%2e%2e/%2e%2e/etc/passwd'
+                    '/uploads/%2e%2e/%2e%2e/etc/passwd',
+                    '/floorplan-visualizer/../../etc/passwd',
+                    '/floorplan-visualizer/../test_floor.png',
+                    '/floorplan-visualizer/%2e%2e/%2e%2e/etc/passwd',
                 ];
 
-                for (const url of malicious) {
+                for (const maliciousPath of malicious) {
                     try {
-                        await axios.get(`http://127.0.0.1:8084${url}`, { timeout: 5000 });
-                        throw new Error(`Path traversal should be rejected: ${url}`);
+                        await axios.get(`http://127.0.0.1:8084${maliciousPath}`, { timeout: 5000 });
+                        throw new Error(`Should have rejected path traversal: ${maliciousPath}`);
                     } catch (e) {
                         const response = e.response;
-                        assert.exists(response, `Should have response for ${url}`);
-                        assert.isTrue(response.status === 404 || response.status === 403,
-                            `Path traversal should be blocked for ${url}, got ${response.status}`);
+                        assert.exists(response, `Should have response for ${maliciousPath}`);
+                        assert.equal(response.status, 404, `Path traversal should return 404 for ${maliciousPath}`);
                     }
                 }
             });
