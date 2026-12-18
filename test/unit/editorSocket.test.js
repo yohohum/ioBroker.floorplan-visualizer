@@ -815,7 +815,7 @@ describe('editor.js - socketCall() behavior', function () {
         }
 
         const a=sandbox.__exposed.config.floors.find(function(f){return f.id==='floor_a';});
-        assert.isDefined(a, 'изображение исходного этажа должно быть обновлено');
+        assert.match(a.image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, 'изображение исходного этажа должно быть обновлено');
         assert.strictEqual(fakeEl.src, '', 'превью не должно обновляться после закрытия окна редактирования');
         assert.notInclude(sandbox.__debugMessages, 'Ошибка сохранения файла', 'не должно быть сообщения об ошибке при успешной записи');
     });
@@ -840,8 +840,10 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.handleFloorEditImage(fakeEl);
         assert.strictEqual(typeof writeFileCb, 'function');
 
-        // Удаляем исходный этаж A — индексы сдвигаются, на месте 0 теперь этаж B
+        // Удаляем исходный этаж A — этаж B занимает его прежний индекс 0,
+        // editingFloorIdx=0 теперь указывает на B
         sandbox.__exposed.config.floors.splice(0, 1);
+        fakeEl.src = '/floorplan-visualizer/old_b.png';
 
         writeFileCb(null, {});
 
@@ -852,7 +854,7 @@ describe('editor.js - socketCall() behavior', function () {
         assert.strictEqual(sandbox.__exposed.config.floors.length, 1, 'должен остаться только этаж B');
         assert.strictEqual(sandbox.__exposed.config.floors[0].id, 'floor_b', 'оставшийся этаж — B');
         assert.strictEqual(sandbox.__exposed.config.floors[0].image, '', 'этаж B не должен получить изображение удалённого этажа A');
-        assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old_a.png', 'превью удалённого этажа не должно быть обновлено');
+        assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old_b.png', 'превью этажа B не должно быть обновлено, так как исходный этаж удалён');
     });
 
     it('handleFloorEditImage: исходный этаж A переместился на другой индекс после удаления этажа перед ним — обновляется A', async function () {
