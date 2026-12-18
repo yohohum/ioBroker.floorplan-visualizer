@@ -357,6 +357,105 @@ describe('editor.js - socketCall() behavior', function () {
         assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
     });
 
+    it('pickerFileInput: показывает ошибку и не меняет pickerIcon при отказе writeFile64', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+        });
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(new Error('write failed'), {});
+
+        for (let i = 0; i < 100 && !sandbox.__debugMessages.includes('Ошибка сохранения файла'); i++) {
+            await Promise.resolve();
+        }
+
+        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+        assert.strictEqual(sandbox.__exposed.pickerIcon, null, 'pickerIcon не должен измениться при ошибке записи');
+    });
+
+    it('diskIconInput: показывает ошибку при отказе writeFile64', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+        });
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(new Error('write failed'), {});
+
+        for (let i = 0; i < 100 && !sandbox.__debugMessages.includes('Ошибка сохранения файла'); i++) {
+            await Promise.resolve();
+        }
+
+        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+    });
+
+    it('barIconInput: показывает ошибку при отказе writeFile64', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+        });
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(new Error('write failed'), {});
+
+        for (let i = 0; i < 100 && !sandbox.__debugMessages.includes('Ошибка сохранения файла'); i++) {
+            await Promise.resolve();
+        }
+
+        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+    });
+
+    it('handleImageUpload: показывает ошибку и не меняет config.floors[fIdx].image при отказе writeFile64', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+        });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'Тест',slug:'test',image:'',guides:[],layers:[]});
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(new Error('write failed'), {});
+
+        for (let i = 0; i < 100 && !sandbox.__debugMessages.includes('Ошибка сохранения файла'); i++) {
+            await Promise.resolve();
+        }
+
+        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+        assert.strictEqual(sandbox.__exposed.config.floors[0].image, '', 'config.floors[0].image не должен измениться при ошибке записи');
+    });
+
     it('saves all arguments while waiting for connection and sends them after auth', async function () {
         const { sandbox, socket, clock } = createSandbox();
         sandbox.connectSocket(); // state = connecting, not yet authed
