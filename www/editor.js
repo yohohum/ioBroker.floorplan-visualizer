@@ -625,17 +625,23 @@ function handleFloorEditImage(input){
 var file=input.files[0];
 if(!file)return;
 if(editingFloorIdx==null)return;
+var targetIdx=editingFloorIdx;
+var targetFloorId=config.floors[targetIdx]&&config.floors[targetIdx].id;
 var reader=new FileReader();
 reader.onerror=function(){showDebug('Ошибка чтения файла');};
 reader.onload=function(e){
-var fileName='floor_'+editingFloorIdx+'_'+Date.now()+'.png';
+var fileName='floor_'+targetIdx+'_'+Date.now()+'.png';
 var base64=e.target.result.split(',')[1];
 socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){
-config.floors[editingFloorIdx].image='/floorplan-visualizer/'+fileName;
+var f=config.floors[targetIdx];
+if(!f||f.id!==targetFloorId)return;
+f.image='/floorplan-visualizer/'+fileName;
+lastRenderedFloorId=null;
+if(editingFloorIdx===targetIdx){
 var img=$('floorEditPreview');
 img.src='/floorplan-visualizer/'+fileName+CACHE_BUSTER;
 img.style.display='block';
-lastRenderedFloorId=null;
+}
 }).catch(function(){showDebug('Ошибка сохранения файла');});
 };
 reader.readAsDataURL(file);

@@ -749,6 +749,107 @@ describe('editor.js - socketCall() behavior', function () {
         assert.strictEqual(fakeEl.style.display, 'block', 'видимость предпросмотра должна быть block после успешной загрузки');
     });
 
+    it('handleFloorEditImage: загрузка для этажа A, переключение на этаж B — обновляется только A, превью B не меняется', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'/floorplan-visualizer/old_b.png',guides:[],layers:[]}
+        );
+        fakeEl.src = '/floorplan-visualizer/old_a.png';
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Переключаем редактор на этаж B до завершения записи
+        sandbox.__exposed.editingFloorIdx = 1;
+        fakeEl.src = '/floorplan-visualizer/old_b.png';
+
+        writeFileCb(null, {});
+
+        for (let i = 0; i < 100 && sandbox.__exposed.config.floors[0].image === '/floorplan-visualizer/old_a.png'; i++) {
+            await Promise.resolve();
+        }
+
+        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_0_\d+\.png$/, 'этаж A должен получить новое изображение');
+        assert.strictEqual(sandbox.__exposed.config.floors[1].image, '/floorplan-visualizer/old_b.png', 'этаж B не должен измениться');
+        assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old_b.png', 'превью этажа B не должно измениться');
+    });
+
+    it('handleFloorEditImage: закрытие окна редактирования перед завершением записи — нет исключения, другой этаж не меняется', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]});
+        fakeEl.src = '/floorplan-visualizer/old_a.png';
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Закрываем окно редактирования до завершения записи
+        sandbox.__exposed.editingFloorIdx = null;
+        fakeEl.src = '';
+
+        writeFileCb(null, {});
+
+        for (let i = 0; i < 100 && sandbox.__exposed.config.floors[0].image === '/floorplan-visualizer/old_a.png'; i++) {
+            await Promise.resolve();
+        }
+
+        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_0_\d+\.png$/, 'изображение исходного этажа должно быть обновлено');
+        assert.strictEqual(fakeEl.src, '', 'превью не должно обновляться после закрытия окна редактирования');
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка сохранения файла', 'не должно быть сообщения об ошибке при успешной записи');
+    });
+
+    it('handleFloorEditImage: удаление исходного этажа перед завершением записи — другой этаж не получает его изображение', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        fakeEl.src = '/floorplan-visualizer/old_a.png';
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Удаляем исходный этаж A — индексы сдвигаются, на месте 0 теперь этаж B
+        sandbox.__exposed.config.floors.splice(0, 1);
+
+        writeFileCb(null, {});
+
+        for (let i = 0; i < 100 && sandbox.__exposed.config.floors[0].image === ''; i++) {
+            await Promise.resolve();
+        }
+
+        assert.strictEqual(sandbox.__exposed.config.floors.length, 1, 'должен остаться только этаж B');
+        assert.strictEqual(sandbox.__exposed.config.floors[0].id, 'floor_b', 'оставшийся этаж — B');
+        assert.strictEqual(sandbox.__exposed.config.floors[0].image, '', 'этаж B не должен получить изображение удалённого этажа A');
+    });
+
     it('saves all arguments while waiting for connection and sends them after auth', async function () {
         const { sandbox, socket, clock } = createSandbox();
         sandbox.connectSocket(); // state = connecting, not yet authed
