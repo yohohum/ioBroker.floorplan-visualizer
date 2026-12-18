@@ -64,6 +64,7 @@ function createSandbox() {
         Date,
         FileReader: function () {
             this.onload = null;
+            this.onerror = null;
             this.result = null;
             this.readAsDataURL = function () {
                 this.result = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -109,6 +110,7 @@ window.__exposed = {
     ensureConfig: ensureConfig,
     showDebug: showDebug,
     safeUrl: safeUrl,
+    handleImageUpload: handleImageUpload,
     get ready() { return socketReady; },
     get state() { return connectionState; },
     get session() { return socketSession; },
@@ -259,6 +261,100 @@ describe('editor.js - socketCall() behavior', function () {
         const pickerIcon = sandbox.__exposed.pickerIcon;
         assert.strictEqual(pickerIcon.kind, 'url');
         assert.strictEqual(pickerIcon.value, '/floorplan-visualizer/' + writeFileArgs[1]);
+    });
+
+    function makeFileReaderError(sandbox) {
+        const origFileReader = sandbox.FileReader;
+        sandbox.FileReader = function () {
+            const inst = new origFileReader();
+            inst.readAsDataURL = function () {
+                if (inst.onerror) inst.onerror({ target: inst });
+            };
+            return inst;
+        };
+    }
+
+    it('pickerFileInput: не вызывает writeFile64 и показывает ошибку при FileReader.onerror', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        makeFileReaderError(sandbox);
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('diskIconInput: не вызывает writeFile64 и показывает ошибку при FileReader.onerror', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        makeFileReaderError(sandbox);
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('barIconInput: не вызывает writeFile64 и показывает ошибку при FileReader.onerror', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        makeFileReaderError(sandbox);
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('handleImageUpload: не вызывает writeFile64 и показывает ошибку при FileReader.onerror', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        makeFileReaderError(sandbox);
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
     });
 
     it('saves all arguments while waiting for connection and sends them after auth', async function () {
