@@ -12,7 +12,11 @@ const EDITOR_PATH = path.join(__dirname, '..', '..', 'www', 'editor.js');
 const editorSrc = fs.readFileSync(EDITOR_PATH, 'utf8');
 
 const fakeEl = {
-    addEventListener: () => {},
+    addEventListener: (event, cb) => {
+        fakeEl._listeners = fakeEl._listeners || {};
+        fakeEl._listeners[event] = fakeEl._listeners[event] || [];
+        fakeEl._listeners[event].push(cb);
+    },
     removeEventListener: () => {},
     style: {},
     files: [],
@@ -33,6 +37,7 @@ const fakeEl = {
 };
 
 function createSandbox() {
+    fakeEl._listeners = {};
     const clock = sinon.useFakeTimers();
     const socket = new EventEmitter();
     const emits = [];
@@ -57,6 +62,14 @@ function createSandbox() {
         setInterval: global.setInterval,
         clearInterval: global.clearInterval,
         Date,
+        FileReader: function () {
+            this.onload = null;
+            this.result = null;
+            this.readAsDataURL = function () {
+                this.result = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+                if (this.onload) this.onload({ target: this });
+            };
+        },
         Array,
         Object,
         Function,
@@ -102,6 +115,7 @@ window.__exposed = {
     get pendingCount() { return pendingRequests.length; },
     get loadConfigCallCount() { return loadConfigCallCount; },
     get config() { return config; },
+    get pickerIcon() { return pickerIcon; },
 };
 window.__debugMessages = [];
 window.__originalShowDebug = showDebug;
@@ -110,7 +124,8 @@ showDebug = function(m) {
     console.log('SHOWDEBUG_CALLED:', m);
     window.__originalShowDebug(m);
 }
-`;
+    `;
+    fakeEl._listeners = {};
     vm.runInNewContext(harness, sandbox);
 
     return { sandbox, socket, clock, emits };
@@ -208,6 +223,42 @@ describe('editor.js - socketCall() behavior', function () {
         assert.strictEqual(captured.length, 4); // 3 args + callback last
         captured[3](null, {});
         await p;
+    });
+
+    it('uses same filename for writeFile64 and pickerIcon.value', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+
+        let writeFileArgs = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileArgs = args;
+        });
+
+        // Authorize first so the socket is ready, then trigger pickerFileInput change
+        conn.auth(true);
+
+        // Trigger pickerFileInput change with a fake FileReader
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Verify socketWriteFile64 was called
+        assert.isNotNull(writeFileArgs, 'writeFile64 was not called');
+        assert.strictEqual(writeFileArgs[0], 'floorplan-visualizer');
+        assert.match(writeFileArgs[1], /^picker_\d+\.png$/);
+
+        // Call the callback to resolve the promise
+        assert.strictEqual(typeof writeFileArgs[3], 'function');
+        writeFileArgs[3](null, {});
+
+        for (let i = 0; i < 100 && sandbox.__exposed.pickerIcon === null; i++) {
+            await Promise.resolve();
+        }
+
+        // Verify pickerIcon.value uses the same fileName
+        const pickerIcon = sandbox.__exposed.pickerIcon;
+        assert.strictEqual(pickerIcon.kind, 'url');
+        assert.strictEqual(pickerIcon.value, '/floorplan-visualizer/' + writeFileArgs[1]);
     });
 
     it('saves all arguments while waiting for connection and sends them after auth', async function () {
