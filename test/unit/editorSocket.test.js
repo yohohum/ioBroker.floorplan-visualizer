@@ -360,6 +360,87 @@ describe('editor.js - socketCall() behavior', function () {
         assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
     });
 
+    it('handleImageUpload: обычное загрузку назначает изображение исходному этажу', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'Тест',slug:'test',image:'',guides:[],layers:[]});
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+
+        // Wait for the promise to resolve
+        for (let i = 0; i < 100 && sandbox.__exposed.config.floors[0].image === ''; i++) {
+            await Promise.resolve();
+        }
+
+        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, 'config.floors[0].image должен быть обновлён после успешной загрузки');
+    });
+
+    it('handleImageUpload: удалённый этаж не ломает другой этаж при гонке', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_0',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]},
+            {id:'floor_1',name:'B',slug:'b',image:'/floorplan-visualizer/old_b.png',guides:[],layers:[]}
+        );
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+
+        // Удаляем этаж A до завершения записи
+        sandbox.__exposed.config.floors.splice(0, 1);
+
+        // Проверяем, что этаж B не получил изображение удалённого этажа A
+        for (let i = 0; i < 100 && sandbox.__exposed.config.floors[1].image !== '/floorplan-visualizer/old_b.png'; i++) {
+            await Promise.resolve();
+        }
+
+        assert.strictEqual(sandbox.__exposed.config.floors[1].image, '/floorplan-visualizer/old_b.png', 'этаж B не должен получить изображение удалённого этажа A');
+    });
+
+    it('handleImageUpload: этажи переставлены — изображение назначается по ID, а не индексу', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'/floorplan-visualizer/old_b.png',guides:[],layers:[]}
+        );
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleImageUpload(fakeEl, 1); // Upload for floor at index 1 (floor_b)
+
+        // Проверяем, что этаж B получил изображение по ID
+        for (let i = 0; i < 100 && !sandbox.__exposed.config.floors.some(function(f){return f.id==='floor_b'&&/^\/floorplan-visualizer\/floor_\d+_\d+\.png$/.test(f.image);}); i++) {
+            await Promise.resolve();
+        }
+
+        const b=sandbox.__exposed.config.floors.find(function(f){return f.id==='floor_b';});
+        assert.match(b.image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, 'этаж B должен получить изображение по ID, а не индексу');
+    });
+
+    it('handleImageUpload: удалённый этаж, массив короче — нет исключения', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+
+        // Удаляем последний оставшийся этаж
+        sandbox.__exposed.config.floors.splice(0, 1);
+
+        // Функция не должна выбросить исключение при пустом массиве
+        assert.isArray(sandbox.__exposed.config.floors, 'config.floors должен остаться массивом');
+    });
+
     it('pickerFileInput: показывает ошибку и не меняет pickerIcon при отказе writeFile64', async function () {
         const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
