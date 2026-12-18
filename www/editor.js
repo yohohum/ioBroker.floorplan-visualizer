@@ -633,11 +633,14 @@ reader.onload=function(e){
 var fileName='floor_'+targetIdx+'_'+Date.now()+'.png';
 var base64=e.target.result.split(',')[1];
 socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){
-var f=config.floors[targetIdx];
-if(!f||f.id!==targetFloorId)return;
+var f=null;
+for(var i=0;i<config.floors.length;i++){
+if(config.floors[i].id===targetFloorId){f=config.floors[i];break;}
+}
+if(!f)return;
 f.image='/floorplan-visualizer/'+fileName;
 lastRenderedFloorId=null;
-if(editingFloorIdx===targetIdx){
+if(editingFloorIdx!=null&&config.floors[editingFloorIdx]&&config.floors[editingFloorIdx].id===targetFloorId){
 var img=$('floorEditPreview');
 img.src='/floorplan-visualizer/'+fileName+CACHE_BUSTER;
 img.style.display='block';
