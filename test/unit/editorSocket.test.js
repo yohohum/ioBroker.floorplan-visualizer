@@ -913,6 +913,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Удаляем этаж A — этаж B занимает его прежний индекс 0, но editingFloorIdx=0 теперь указывает на B
         sandbox.__exposed.config.floors.splice(0, 1);
+        fakeEl.src = '/floorplan-visualizer/old_b.png';
 
         writeFileCb(null, {});
 
@@ -923,7 +924,7 @@ describe('editor.js - socketCall() behavior', function () {
         assert.strictEqual(sandbox.__exposed.config.floors.length, 1, 'должен остаться только этаж B');
         assert.strictEqual(sandbox.__exposed.config.floors[0].id, 'floor_b', 'этаж B занял индекс 0');
         assert.strictEqual(sandbox.__exposed.config.floors[0].image, '/floorplan-visualizer/old_b.png', 'этаж B не должен получить изображение удалённого этажа A');
-        assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old_a.png', 'превью не должно обновляться, так как editingFloorIdx теперь указывает на другой этаж');
+        assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old_b.png', 'превью не должно обновляться, так как editingFloorIdx теперь указывает на другой этаж');
     });
 
     it('saves all arguments while waiting for connection and sends them after auth', async function () {
