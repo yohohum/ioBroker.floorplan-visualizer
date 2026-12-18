@@ -111,6 +111,9 @@ window.__exposed = {
     showDebug: showDebug,
     safeUrl: safeUrl,
     handleImageUpload: handleImageUpload,
+    handleFloorEditImage: handleFloorEditImage,
+    get editingFloorIdx() { return editingFloorIdx; },
+    set editingFloorIdx(v) { editingFloorIdx = v; },
     get ready() { return socketReady; },
     get state() { return connectionState; },
     get session() { return socketSession; },
@@ -641,6 +644,109 @@ describe('editor.js - socketCall() behavior', function () {
         } finally {
             process.removeListener('unhandledRejection', onUnhandledRejection);
         }
+    });
+
+    it('handleFloorEditImage: при FileReader.onerror не вызывает writeFile64, показывает ошибку и сохраняет прежнее состояние', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        makeFileReaderError(sandbox);
+
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'Тест',slug:'test',image:'/floorplan-visualizer/old.png',guides:[],layers:[]});
+        fakeEl.src = '/floorplan-visualizer/old.png';
+        const originalDisplay = fakeEl.style.display;
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
+        assert.strictEqual(sandbox.__exposed.config.floors[0].image, '/floorplan-visualizer/old.png', 'config.floors[0].image не должен измениться при ошибке чтения');
+        assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old.png', 'floorEditPreview.src не должен измениться при ошибке чтения');
+        assert.strictEqual(fakeEl.style.display, originalDisplay, 'видимость предпросмотра не должна измениться при ошибке чтения');
+    });
+
+    it('handleFloorEditImage: при отказе writeFile64 показывает ошибку, не меняет изображение этажа и не обновляет предпросмотр', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.editingFloorIdx = 0;
+            sandbox.__exposed.ensureConfig();
+            sandbox.__exposed.config.floors.push({id:'floor_0',name:'Тест',slug:'test',image:'/floorplan-visualizer/old.png',guides:[],layers:[]});
+            fakeEl.src = '/floorplan-visualizer/old.png';
+            const originalDisplay = fakeEl.style.display;
+
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => {
+                writeFileCb = args[3];
+            });
+
+            fakeEl.files = [{}];
+            sandbox.__exposed.handleFloorEditImage(fakeEl);
+
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(new Error('write failed'), {});
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            assert.strictEqual(sandbox.__exposed.config.floors[0].image, '/floorplan-visualizer/old.png', 'config.floors[0].image не должен измениться при ошибке записи');
+            assert.strictEqual(fakeEl.src, '/floorplan-visualizer/old.png', 'floorEditPreview.src не должен измениться при ошибке записи');
+            assert.strictEqual(fakeEl.style.display, originalDisplay, 'видимость предпросмотра не должна измениться при ошибке записи');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('handleFloorEditImage: при успешной загрузке обновляет изображение и предпросмотр', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'Тест',slug:'test',image:'/floorplan-visualizer/old.png',guides:[],layers:[]});
+        fakeEl.src = '/floorplan-visualizer/old.png';
+        fakeEl.style.display = 'none';
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+        });
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        // Wait for the .then() callback to execute (may need multiple
+        // microtask flushes under sinon fake timers).
+        for (let i = 0; i < 100 && sandbox.__exposed.config.floors[0].image === '/floorplan-visualizer/old.png'; i++) {
+            await Promise.resolve();
+        }
+
+        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_0_\d+\.png$/, 'config.floors[0].image должен быть обновлён после успешной загрузки');
+        assert.match(fakeEl.src, /^\/floorplan-visualizer\/floor_0_\d+\.png\?v=\d+$/, 'floorEditPreview.src должен быть обновлён после успешной загрузки');
+        assert.strictEqual(fakeEl.style.display, 'block', 'видимость предпросмотра должна быть block после успешной загрузки');
     });
 
     it('saves all arguments while waiting for connection and sends them after auth', async function () {

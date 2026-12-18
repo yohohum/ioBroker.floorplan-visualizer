@@ -626,6 +626,7 @@ var file=input.files[0];
 if(!file)return;
 if(editingFloorIdx==null)return;
 var reader=new FileReader();
+reader.onerror=function(){showDebug('Ошибка чтения файла');};
 reader.onload=function(e){
 var fileName='floor_'+editingFloorIdx+'_'+Date.now()+'.png';
 var base64=e.target.result.split(',')[1];
@@ -635,7 +636,7 @@ var img=$('floorEditPreview');
 img.src='/floorplan-visualizer/'+fileName+CACHE_BUSTER;
 img.style.display='block';
 lastRenderedFloorId=null;
-});
+}).catch(function(){showDebug('Ошибка сохранения файла');});
 };
 reader.readAsDataURL(file);
 input.value='';
