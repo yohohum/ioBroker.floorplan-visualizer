@@ -379,10 +379,12 @@ describe('editor.js - socketCall() behavior', function () {
             assert.strictEqual(typeof writeFileCb, 'function');
             writeFileCb(new Error('write failed'), {});
 
-            // Flush microtasks (catch handler runs) then wait for the next
-            // Node.js event loop iteration where unhandledRejection fires.
+            // Flush microtasks (catch handler runs) then restore real timers
+            // (sinon fakes setImmediate) and wait for the next event loop
+            // iteration where Node.js emits unhandledRejection.
             await Promise.resolve();
-            await new Promise(resolve => process.nextTick(resolve));
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
 
             assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
             assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
@@ -415,7 +417,8 @@ describe('editor.js - socketCall() behavior', function () {
             writeFileCb(new Error('write failed'), {});
 
             await Promise.resolve();
-            await new Promise(resolve => process.nextTick(resolve));
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
 
             assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
             assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
@@ -429,32 +432,42 @@ describe('editor.js - socketCall() behavior', function () {
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
-        sandbox.slotTarget = 'slot_power';
-        sandbox.editingDevice = {
-            icon: { slots: { slot_power: { kind: 'url', value: '/floorplan-visualizer/old_icon.png' } } }
-        };
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
 
-        let writeFileCb = null;
-        socket.once('writeFile64', (...args) => {
-            writeFileCb = args[3];
-        });
+        try {
+            sandbox.slotTarget = 'slot_power';
+            sandbox.editingDevice = {
+                icon: { slots: { slot_power: { kind: 'url', value: '/floorplan-visualizer/old_icon.png' } } }
+            };
 
-        fakeEl.files = [{}];
-        const changeCb = fakeEl._listeners.change[1];
-        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => {
+                writeFileCb = args[3];
+            });
 
-        assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(new Error('write failed'), {});
+            fakeEl.files = [{}];
+            const changeCb = fakeEl._listeners.change[1];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
-        await Promise.resolve();
-        await new Promise(resolve => process.nextTick(resolve));
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(new Error('write failed'), {});
 
-        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
-        assert.strictEqual(
-            sandbox.editingDevice.icon.slots[sandbox.slotTarget].value,
-            '/floorplan-visualizer/old_icon.png',
-            'существующий slot не должен быть заменен при ошибке записи'
-        );
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            assert.strictEqual(
+                sandbox.editingDevice.icon.slots[sandbox.slotTarget].value,
+                '/floorplan-visualizer/old_icon.png',
+                'существующий slot не должен быть заменен при ошибке записи'
+            );
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
     });
 
     it('diskIconInput: не заменяет barIcon и не обновляет превью при отказе writeFile64 (slotTarget=__bar)', async function () {
@@ -462,28 +475,38 @@ describe('editor.js - socketCall() behavior', function () {
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
-        sandbox.slotTarget = '__bar';
-        sandbox.barIcon = { kind: 'url', value: '/floorplan-visualizer/old_bar.png' };
-        fakeEl.innerHTML = '';
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
 
-        let writeFileCb = null;
-        socket.once('writeFile64', (...args) => {
-            writeFileCb = args[3];
-        });
+        try {
+            sandbox.slotTarget = '__bar';
+            sandbox.barIcon = { kind: 'url', value: '/floorplan-visualizer/old_bar.png' };
+            fakeEl.innerHTML = '';
 
-        fakeEl.files = [{}];
-        const changeCb = fakeEl._listeners.change[1];
-        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => {
+                writeFileCb = args[3];
+            });
 
-        assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(new Error('write failed'), {});
+            fakeEl.files = [{}];
+            const changeCb = fakeEl._listeners.change[1];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
-        await Promise.resolve();
-        await new Promise(resolve => process.nextTick(resolve));
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(new Error('write failed'), {});
 
-        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
-        assert.strictEqual(sandbox.barIcon.value, '/floorplan-visualizer/old_bar.png', 'barIcon не должен быть заменен при ошибке записи');
-        assert.strictEqual(fakeEl.innerHTML, '', 'updateBarIconPreview не должен вызываться при ошибке записи');
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            assert.strictEqual(sandbox.barIcon.value, '/floorplan-visualizer/old_bar.png', 'barIcon не должен быть заменен при ошибке записи');
+            assert.strictEqual(fakeEl.innerHTML, '', 'updateBarIconPreview не должен вызываться при ошибке записи');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
     });
 
     it('barIconInput: показывает ошибку при отказе writeFile64', async function () {
@@ -508,8 +531,12 @@ describe('editor.js - socketCall() behavior', function () {
             assert.strictEqual(typeof writeFileCb, 'function');
             writeFileCb(new Error('write failed'), {});
 
+            // Flush microtasks (catch handler runs) then restore real timers
+            // (sinon fakes setImmediate) and wait for the next event loop
+            // iteration where Node.js emits unhandledRejection.
             await Promise.resolve();
-            await new Promise(resolve => process.nextTick(resolve));
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
 
             assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
             assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
@@ -523,27 +550,37 @@ describe('editor.js - socketCall() behavior', function () {
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
-        sandbox.barIcon = { kind: 'url', value: '/floorplan-visualizer/old_bar.png' };
-        fakeEl.innerHTML = '';
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
 
-        let writeFileCb = null;
-        socket.once('writeFile64', (...args) => {
-            writeFileCb = args[3];
-        });
+        try {
+            sandbox.barIcon = { kind: 'url', value: '/floorplan-visualizer/old_bar.png' };
+            fakeEl.innerHTML = '';
 
-        fakeEl.files = [{}];
-        const changeCb = fakeEl._listeners.change[2];
-        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => {
+                writeFileCb = args[3];
+            });
 
-        assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(new Error('write failed'), {});
+            fakeEl.files = [{}];
+            const changeCb = fakeEl._listeners.change[2];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
-        await Promise.resolve();
-        await new Promise(resolve => process.nextTick(resolve));
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(new Error('write failed'), {});
 
-        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
-        assert.strictEqual(sandbox.barIcon.value, '/floorplan-visualizer/old_bar.png', 'предыдущий barIcon должен сохраняться при ошибке записи');
-        assert.strictEqual(fakeEl.innerHTML, '', 'updateBarIconPreview не должен вызываться при ошибке записи');
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            assert.strictEqual(sandbox.barIcon.value, '/floorplan-visualizer/old_bar.png', 'предыдущий barIcon должен сохраняться при ошибке записи');
+            assert.strictEqual(fakeEl.innerHTML, '', 'updateBarIconPreview не должен вызываться при ошибке записи');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
     });
 
     it('handleImageUpload: показывает ошибку и не меняет config.floors[fIdx].image при отказе writeFile64', async function () {
@@ -570,11 +607,37 @@ describe('editor.js - socketCall() behavior', function () {
             writeFileCb(new Error('write failed'), {});
 
             await Promise.resolve();
-            await new Promise(resolve => process.nextTick(resolve));
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
 
             assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
             assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
             assert.strictEqual(sandbox.__exposed.config.floors[0].image, '', 'config.floors[0].image не должен измениться при ошибке записи');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('unhandledRejection detection mechanism works (positive control)', async function () {
+        createSandbox();
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            // Create an unhandled rejection with no .catch() attached
+            Promise.reject(new Error('positive control unhandled rejection'));
+
+            // Flush microtasks so Node.js detects the rejection is unhandled
+            await Promise.resolve();
+
+            // Restore real timers (sinon fakes setImmediate) and wait for the
+            // next event loop iteration where Node.js emits unhandledRejection.
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.isNotNull(unhandledRejection, 'должно быть обнаружено необработанное отклонение Promise');
         } finally {
             process.removeListener('unhandledRejection', onUnhandledRejection);
         }
