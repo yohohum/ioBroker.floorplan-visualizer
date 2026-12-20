@@ -40,6 +40,8 @@ function createSandbox() {
     fakeEl._listeners = {};
     const clock = sinon.useFakeTimers();
     const socket = new EventEmitter();
+    socket.connect = function () {};
+    socket.disconnect = function () {};
     const emits = [];
     const origEmit = socket.emit.bind(socket);
     socket.emit = function (event, ...args) {
@@ -163,7 +165,8 @@ function beginConnect(sandbox, socket) {
     return {
         auth: (isOk) => {
             assert.isNotNull(authCb, 'authenticate callback was not invoked');
-            authCb(isOk, true);
+            // VIS-2 pattern: authenticate callback is (error, isSecure) — error first
+            authCb(isOk ? null : new Error('Authentication failed'), true);
         },
     };
 }
@@ -2047,7 +2050,7 @@ describe('editor.js - socketCall() behavior', function () {
             authCb2 = cb;
         });
         socket.emit('connect');
-        authCb2(true);
+        authCb2(null, true);
         assert.strictEqual(sandbox.__exposed.ready, true);
         assert.strictEqual(sandbox.__exposed.state, 'authenticated');
 
@@ -2286,6 +2289,431 @@ describe('editor.js - initAutoAuth() behavior', function () {
         const fwInnerHTML = sandbox.document.getElementById('fw').innerHTML;
         assert.notStrictEqual(fwInnerHTML, '',
             'workspace should be rendered even on loadConfig error');
+    });
+
+    it('initAutoAuth: initial connection with _authIoBroker === false skips authenticate', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = false;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // authenticate must NOT be called
+        const authEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits.length, 0, 'authenticate не должен вызываться при _authIoBroker === false');
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true при _authIoBroker === false');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
+    });
+
+    it('initAutoAuth: initial connection with _authIoBroker === true calls authenticate', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = true;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const authEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits.length, 1, 'authenticate должен вызываться при _authIoBroker === true');
+
+        // Simulate successful auth callback
+        const authCb = authEmits[0].args[1];
+        authCb(null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после успешного authenticate');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
+    });
+
+    it('initAutoAuth: disconnect/reconnect with _authIoBroker === false restores connection', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = false;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // Disconnect
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен быть false после disconnect');
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected', 'состояние должно быть disconnected');
+
+        // Reconnect (auto-reconnect from Socket.IO)
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после reconnect');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated после reconnect');
+
+        // authenticate must NOT be called again
+        const authEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits.length, 0, 'authenticate не должен вызываться при reconnect с _authIoBroker === false');
+    });
+
+    it('initAutoAuth: disconnect/reconnect with _authIoBroker === true re-authenticates', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = true;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // First authenticate
+        const firstAuthEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(firstAuthEmits.length, 1);
+        firstAuthEmits[0].args[1](null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true);
+
+        // Disconnect
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false);
+
+        // Reconnect
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // authenticate must be called again
+        const authEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits.length, 2, 'authenticate должен вызываться повторно при reconnect с _authIoBroker === true');
+
+        // Successful re-auth
+        authEmits[1].args[1](null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после повторного authenticate');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
+    });
+
+    it('initAutoAuth: checkAuth returns true after reconnect with _authIoBroker === false', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = false;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const authResult = await sandbox.checkAuth();
+        assert.strictEqual(authResult, true, 'checkAuth должен возвращать true после reconnect');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
+    });
+
+    it('initAutoAuth: socketCall works after reconnect with _authIoBroker === false', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = false;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // New socketCall after reconnect should work
+        let getStateCalled = false;
+        socket.once('getState', (...args) => {
+            getStateCalled = true;
+            args[args.length - 1](null, { val: 'test' });
+        });
+
+        const p = sandbox.socketCall('getState', 'test.sid');
+        const result = await p;
+
+        assert.strictEqual(getStateCalled, true, 'getState должен быть вызван после reconnect');
+        assert.strictEqual(result.val, 'test', 'результат getState должен быть корректным');
+    });
+
+    it('initAutoAuth: no duplicate socket connections on reconnect', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = false;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const initialConnectCount = sandbox.emits.filter(e => e.event === 'connect').length;
+
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const finalConnectCount = sandbox.emits.filter(e => e.event === 'connect').length;
+
+        assert.strictEqual(finalConnectCount, 2, 'должно быть два connect события (initial + reconnect)');
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true');
+    });
+
+    // --- Fix #4 regression tests ---
+
+    it('A: stale successful authenticate callback after disconnect (no reconnect) does not restore socketReady', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = true;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // Capture the authenticate callback from the initial attempt
+        const authEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits.length, 1, 'authenticate должен быть вызван один раз при первоначальном подключении');
+        const cb1 = authEmits[0].args[1];
+
+        // Disconnect without reconnect
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен быть false после disconnect');
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected', 'состояние должно быть disconnected');
+
+        // Stale successful callback arrives later — must NOT restore state
+        cb1(null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен оставаться false после устаревшего успешного callback');
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected', 'состояние должно оставаться disconnected');
+
+        // authenticate не должен быть вызван повторно
+        const allAuthEmits = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(allAuthEmits.length, 1, 'authenticate не должен быть вызван повторно для устаревшего callback');
+    });
+
+    it('B: stale unsuccessful authenticate callback after disconnect does not affect new attempt', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = true;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // Capture the authenticate callback from the initial attempt
+        const authEmits1 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits1.length, 1);
+        const cb1 = authEmits1[0].args[1];
+
+        // Disconnect
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false);
+
+        // Start a new attempt
+        sandbox.connectSocket();
+
+        await Promise.resolve();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // Capture the authenticate callback from the new attempt
+        const authEmits2 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits2.length, 2, 'authenticate должен быть вызван повторно для новой попытки');
+        const cb2 = authEmits2[1].args[1];
+
+        // Stale unsuccessful callback from attempt #1 arrives — must NOT affect attempt #2
+        cb1(new Error('Authentication failed'), false);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'состояние не должно быть изменено устаревшим callback');
+
+        // Successful callback from attempt #2 — must work
+        cb2(null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после успешного callback новой попытки');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
+    });
+
+    it('C: late connect event after timeout does not restore socketReady', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        sandbox.window._authIoBroker = false;
+        sandbox.initAutoAuth();
+
+        await Promise.resolve();
+
+        // connectionState === 'connecting', таймер запущен (10 с)
+        assert.strictEqual(sandbox.__exposed.state, 'connecting');
+
+        // Истекает таймаут подключения
+        clock.tick(10000);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected', 'состояние должно быть disconnected после таймаута');
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен быть false после таймаута');
+
+        // Позднее событие connect (отменённая попытка) — не должно восстанавливать socketReady
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен оставаться false после позднего connect по истёкшей попытке');
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected', 'состояние должно оставаться disconnected');
+    });
+
+    it('D: late callback of previous attempt does not affect already started new attempt', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = true;
+        sandbox.initAutoAuth();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // Callback первой попытки (ещё не вызван)
+        const authEmits1 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits1.length, 1);
+        const cb1 = authEmits1[0].args[1];
+
+        // Disconnect — завершает первую попытку
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false);
+
+        // Вторая попытка подключения
+        sandbox.connectSocket();
+
+        await Promise.resolve();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        // Callback второй попытки
+        const authEmits2 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits2.length, 2);
+        const cb2 = authEmits2[1].args[1];
+
+        // Поздний callback первой попытки — не должен повлиять на вторую попытку
+        cb1(null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'состояние не должно быть изменено устаревшим callback первой попытки');
+
+        // Успешный callback второй попытки — должен сработать
+        cb2(null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после успешного callback второй попытки');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
+    });
+
+    it('E: repeat authenticate after reconnect fails — full scenario', async function () {
+        const { sandbox, socket } = createSandbox();
+        sandbox.window._authIoBroker = true;
+        sandbox.initAutoAuth();
+
+        // 1. Первоначальное подключение успешно
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const authEmits1 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits1.length, 1);
+        authEmits1[0].args[1](null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после первоначального успешного authenticate');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated');
+
+        // 2. Происходит disconnect
+        socket.emit('disconnect');
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен быть false после disconnect');
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected');
+
+        // 3. Автоматический reconnect
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const authEmits2 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits2.length, 2, 'authenticate должен быть вызван повторно при reconnect');
+
+        // 4. Повторный authenticate возвращает isOk === false
+        authEmits2[1].args[1](new Error('Authentication failed'), false);
+
+        await Promise.resolve();
+
+        // 5. Проверки
+        assert.strictEqual(sandbox.__exposed.ready, false, 'socketReady должен быть false после неудачного повторного authenticate');
+        assert.strictEqual(sandbox.__exposed.state, 'disconnected', 'connectionState не должен быть authenticated');
+
+        const authResult = await sandbox.checkAuth();
+        assert.strictEqual(authResult, false, 'checkAuth должен возвращать false после неудачной повторной авторизации');
+
+        // Pending-запросы должны быть отклонены
+        assert.strictEqual(sandbox.__exposed.pendingCount, 0, 'очередь pending-запросов должна быть пуста');
+
+        // После нового явного вызова connectSocket() возможна новая попытка подключения
+        sandbox.connectSocket();
+
+        await Promise.resolve();
+
+        socket.emit('connect');
+
+        await Promise.resolve();
+
+        const authEmits3 = sandbox.emits.filter(e => e.event === 'authenticate');
+        assert.strictEqual(authEmits3.length, 3, 'authenticate должен быть вызван для новой попытки');
+        authEmits3[2].args[1](null, true);
+
+        await Promise.resolve();
+
+        assert.strictEqual(sandbox.__exposed.ready, true, 'socketReady должен быть true после новой успешной попытки');
+        assert.strictEqual(sandbox.__exposed.state, 'authenticated', 'состояние должно быть authenticated');
     });
 });
 

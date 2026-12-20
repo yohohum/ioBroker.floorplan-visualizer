@@ -41,135 +41,160 @@ function sv(id,v){$(id).value=v;}
 
 // Socket.IO connection to Web Adapter (ioBroker standard)
 // Uses /_socket/info.js which provides socketUrl, socketSession and other parameters
+// Connection pattern follows ioBroker VIS-2 (assets/version-BBmLKhhx.js):
+//   1. io.connect(socketUrl, { transports, query, ... })
+//   2. on 'connect' → if _authIoBroker === false, ready immediately;
+//      else socket.emit('authenticate', session, (error, isSecure) => ...)
+//   3. on 'disconnect' → reject pending, set disconnected
+//   4. on 'connect_error' → reject pending, set disconnected
 let socket = null;
 let socketReady = false;
 let adapterSocketSession = '';
 let pendingRequests = [];
-let connectTimeout = null;
 
 // Connection state tracking
 // 'disconnected' | 'connecting' | 'connected' | 'authenticated'
 let connectionState = 'disconnected';
-let connectionPromise = null;
+
+// Generation counter to distinguish late connect events from cancelled/timed-out
+// attempts vs. legitimate reconnects. Incremented at each new connectSocket()
+// attempt and on timeout. The connect handler ignores events whose generation
+// no longer matches the current attempt.
+let connectionGeneration = 0;
+
+// Callbacks waiting for the current connectSocket() attempt to complete
+let connectionWaiters = [];
+
+// Generation counter for authenticate callback protection.
+// Incremented when emitting 'authenticate' and on disconnect/timeout.
+// The callback ignores itself if its generation no longer matches current.
+let authGeneration = 0;
+
+function resolveWaiters(ready) {
+    var waiters = connectionWaiters.slice(0);
+    connectionWaiters = [];
+    waiters.forEach(function(waiter) { waiter(ready); });
+}
+
+function processQueued() {
+    if (!socketReady) {
+        return;
+    }
+    var queue = pendingRequests.slice(0);
+    queue.forEach(function(entry) {
+        processPendingRequest(entry);
+    });
+}
+
+function rejectPending(error) {
+    pendingRequests.forEach(function(pr) {
+        if (pr.timer) {
+            clearTimeout(pr.timer);
+            pr.timer = null;
+        }
+        pr.reject(error);
+    });
+    pendingRequests = [];
+}
 
 function connectSocket() {
     // Load socket info from /_socket/info.js (provided by Web Adapter)
     const socketUrl = window.socketUrl || window.location.origin;
     adapterSocketSession = window.socketSession || '';
 
-    if (connectionState === 'connecting' || connectionState === 'connected') {
-        return connectionPromise;
+    // Already authenticated — nothing to do
+    if (connectionState === 'authenticated') {
+        return Promise.resolve(socketReady);
+    }
+
+    // Already connecting — wait for the in-progress attempt
+    if (connectionState === 'connecting') {
+        return new Promise(function(resolve) {
+            connectionWaiters.push(function(ready) { resolve(ready); });
+            setTimeout(function() { resolve(socketReady); }, 10000);
+        });
     }
 
     connectionState = 'connecting';
-    connectionPromise = new Promise((resolve, reject) => {
+    socketReady = false;
+    const attemptGen = ++connectionGeneration;
+
+    // Create Socket.IO connection on first start; reuse existing socket afterwards
+    if (!socket) {
         socket = io.connect(socketUrl, {
             transports: ['websocket', 'polling'],
             query: 'r=' + Math.random()
         });
 
-        var connected = false;
-        var authDone = false;
-
-        function tryResolve() {
-            if (connected && authDone) {
-                // Do not overwrite a state already set to 'disconnected' by a
-                // failed authentication; only mark success states.
-                if (connectionState !== 'disconnected') {
-                    connectionState = socketReady ? 'authenticated' : 'connected';
-                }
-                resolve();
-            }
-        }
-
-        function processQueued() {
-            if (!socketReady) {
+        socket.on('connect', function() {
+            // Ignore late connect events from cancelled/timed-out attempts
+            if (socket._connectGen !== connectionGeneration) {
                 return;
             }
-            var queue = pendingRequests.slice(0);
-            queue.forEach(function(entry) {
-                processPendingRequest(entry);
-            });
-        }
+            if (window._authIoBroker === false) {
+                // Если авторизация отключена на Web Adapter (_authIoBroker === false),
+                // пропускаем этап authenticate и считаем соединение валидным.
+                socketReady = true;
+                connectionState = 'authenticated';
+                processQueued();
+                resolveWaiters(true);
+            } else {
+                // VIS-2 pattern: authenticate callback is (error, isSecure) — error first
+                const authGen = ++authGeneration;
+                socket.emit('authenticate', adapterSocketSession, function(error, isSecure) {
+                    // Ignore stale callbacks from cancelled/disconnected attempts
+                    if (authGen !== authGeneration) {
+                        return;
+                    }
+                    if (error) {
+                        socketReady = false;
+                        connectionState = 'disconnected';
+                        showDebug('Ошибка авторизации ioBroker');
+                        rejectPending(new Error('Socket authentication failed'));
+                        resolveWaiters(false);
+                    } else {
+                        socketReady = true;
+                        connectionState = 'authenticated';
+                        processQueued();
+                        resolveWaiters(true);
+                    }
+                });
+            }
+        });
 
-        function rejectPending(error) {
-            pendingRequests.forEach(function(pr) {
-                if (pr.timer) {
-                    clearTimeout(pr.timer);
-                    pr.timer = null;
-                }
-                pr.reject(error);
-            });
-            pendingRequests = [];
-        }
-
-        socket.on('connect', function() {
-            connected = true;
-            // authenticate callback signature: (isOk, isSecure) - both booleans
-            // Runs on initial connect and on every successful reconnect.
-            socket.emit('authenticate', adapterSocketSession, function(isOk, isSecure) {
-                authDone = true;
-                if (isOk) {
-                    socketReady = true;
-                    connectionState = 'authenticated';
-                    processQueued();
-                } else {
-                    socketReady = false;
-                    connectionState = 'disconnected';
-                    showDebug('Ошибка авторизации ioBroker');
-                    rejectPending(new Error('Socket authentication failed'));
-                }
-                tryResolve();
-            });
+        socket.on('disconnect', function() {
+            connectionState = 'disconnected';
+            socketReady = false;
+            // Invalidate any pending authenticate callbacks from this attempt
+            authGeneration++;
+            rejectPending(new Error('Socket disconnected'));
+            resolveWaiters(false);
         });
 
         socket.on('connect_error', function(err) {
             connectionState = 'disconnected';
             socketReady = false;
             rejectPending(new Error('Socket connection error: ' + err.message));
-            reject(new Error('Socket connection error: ' + err.message));
+            resolveWaiters(false);
         });
+    } else {
+        socket.connect();
+    }
+    socket._connectGen = attemptGen;
 
-        socket.on('disconnect', function() {
-            connectionState = 'disconnected';
-            socketReady = false;
-            // Reject all pending requests that can no longer be delivered
-            rejectPending(new Error('Socket disconnected'));
-            reject(new Error('Socket disconnected'));
-            showDebug('Соединение с ioBroker потеряно');
-        });
-
-        socket.on('reconnect', function() {
-            // Transport reconnected; authorization is renewed in the 'connect' handler.
-            connectionState = 'connected';
-        });
-
-        socket.on('reconnect_error', function() {
-            socketReady = false;
-            connectionState = 'disconnected';
-            rejectPending(new Error('Socket reconnect error'));
-        });
-
-        socket.on('error', function(err) {
-            connectionState = 'disconnected';
-            socketReady = false;
-        });
-
-        // Connection timeout
-        connectTimeout = setTimeout(function() {
+    return new Promise(function(resolve) {
+        connectionWaiters.push(function(ready) { resolve(ready); });
+        setTimeout(function() {
             if (connectionState === 'connecting') {
+                connectionGeneration++;
                 connectionState = 'disconnected';
                 socketReady = false;
                 rejectPending(new Error('Socket connection timeout'));
-                reject(new Error('Socket connection timeout'));
-                if (socket) {
-                    socket.disconnect();
-                }
+                resolveWaiters(false);
             }
+            resolve(socketReady);
         }, 10000);
     });
-
-    return connectionPromise;
 }
 
 function socketCall() {
@@ -253,16 +278,11 @@ function checkAuth() {
         } else if (connectionState === 'disconnected') {
             resolve(false);
         } else {
-            // Connection in progress - wait for it
-            if (connectionPromise) {
-                connectionPromise.then(function() {
-                    resolve(socketReady === true);
-                }).catch(function() {
-                    resolve(false);
-                });
-            } else {
-                resolve(false);
-            }
+            // Connection in progress - wait for it via waiter callback
+            connectionWaiters.push(function(ready) {
+                resolve(ready);
+            });
+            setTimeout(function() { resolve(socketReady === true); }, 10000);
         }
     });
 }
