@@ -121,6 +121,19 @@ window.__exposed = {
     get loadConfigCallCount() { return loadConfigCallCount; },
     get config() { return config; },
     get pickerIcon() { return pickerIcon; },
+    get iconOpId() { return iconOpId; },
+    get slotTarget() { return slotTarget; },
+    set slotTarget(v) { slotTarget = v; },
+    get editingDevice() { return editingDevice; },
+    set editingDevice(v) { editingDevice = v; },
+    get barIcon() { return barIcon; },
+    set barIcon(v) { barIcon = v; },
+    openDiskForSlot: openDiskForSlot,
+    openBarDisk: openBarDisk,
+    openEditDeviceModal: openEditDeviceModal,
+    openAddDeviceModal: openAddDeviceModal,
+    closeDeviceModal: closeDeviceModal,
+    closeSettingsModal: closeSettingsModal,
 };
 window.__debugMessages = [];
 window.__originalShowDebug = showDebug;
@@ -239,8 +252,13 @@ describe('editor.js - socketCall() behavior', function () {
             writeFileArgs = args;
         });
 
-        // Authorize first so the socket is ready, then trigger pickerFileInput change
+        // Authorize first so the socket is ready
         conn.auth(true);
+
+        // Открываем модалку этажа A (устанавливает iconTarget), затем выбираем файл
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
 
         // Trigger pickerFileInput change with a fake FileReader
         fakeEl.files = [{}];
@@ -256,14 +274,852 @@ describe('editor.js - socketCall() behavior', function () {
         assert.strictEqual(typeof writeFileArgs[3], 'function');
         writeFileArgs[3](null, {});
 
-        for (let i = 0; i < 100 && sandbox.__exposed.pickerIcon === null; i++) {
-            await Promise.resolve();
-        }
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
 
         // Verify pickerIcon.value uses the same fileName
         const pickerIcon = sandbox.__exposed.pickerIcon;
         assert.strictEqual(pickerIcon.kind, 'url');
         assert.strictEqual(pickerIcon.value, '/floorplan-visualizer/' + writeFileArgs[1]);
+    });
+
+    it('pickerFileInput: смена цели во время незавершённой загрузки не применяет иконку к новой цели', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Меняем цель на этаж B до завершения записи
+        sandbox.iconTarget = {type:'floor', idx: 1};
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.isUndefined(a.icon, 'этаж A не должен получить иконку после смены цели');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку для чужой загрузки');
+    });
+
+    it('pickerFileInput: закрытие модалки и повторное открытие — старая загрузка не применяется', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Закрываем модалку этажа A настоящей функцией и открываем модалку этажа B
+        sandbox.closeIconPicker();
+        sandbox.openFloorIconModal(1);
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.isUndefined(a.icon, 'этаж A не должен получить иконку после закрытия модалки');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку от старой загрузки');
+    });
+
+    it('pickerFileInput: старая загрузка этажа A не меняет pickerIcon новой сессии этажа B', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Закрываем модалку этажа A и открываем модалку этажа B
+        sandbox.iconTarget = null;
+        sandbox.iconTarget = {type:'floor', idx: 1};
+
+        // Запоминаем pickerIcon и состояние превью сессии этажа B перед завершением старой загрузки
+        const pickerIconBefore = sandbox.__exposed.pickerIcon;
+        const previewBox = sandbox.document.getElementById('pickerPreviewBox');
+        const previewName = sandbox.document.getElementById('pickerPreviewName');
+        const previewBoxBefore = previewBox.innerHTML;
+        const previewNameBefore = previewName.textContent;
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // pickerIcon новой сессии не должен измениться (не должен стать URL загруженного файла этажа A)
+        assert.strictEqual(sandbox.__exposed.pickerIcon, pickerIconBefore, 'pickerIcon новой сессии не должен измениться после завершения старой загрузки');
+
+        // Превью новой сессии не должно обновиться после завершения старой загрузки
+        assert.strictEqual(previewBox.innerHTML, previewBoxBefore, 'pickerPreviewBox не должен обновиться после завершения старой загрузки');
+        assert.strictEqual(previewName.textContent, previewNameBefore, 'pickerPreviewName не должен обновиться после завершения старой загрузки');
+
+        // Конфигурация обоих этажей не должна измениться
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.isUndefined(a.icon, 'этаж A не должен получить иконку после смены сессии');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку от старой загрузки этажа A');
+    });
+
+    it('pickerFileInput: два последовательных выбора с ответами сокета в обратном порядке', async function () {
+        const { sandbox, socket, clock } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+
+        // Первый выбор файла — регистрируем слушатель ДО вызова change
+        fakeEl.files = [{}];
+        let writeFileCb1 = null;
+        let fileName1 = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb1 = args[3];
+            fileName1 = args[1];
+        });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Продвигаем часы, чтобы имя второго файла отличалось от первого
+        clock.tick(1000);
+
+        // Второй выбор файла (этаж тот же, но другой файл) — регистрируем слушатель ДО вызова change
+        fakeEl.files = [{}];
+        let writeFileCb2 = null;
+        let fileName2 = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb2 = args[3];
+            fileName2 = args[1];
+        });
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        assert.strictEqual(typeof writeFileCb1, 'function');
+        assert.strictEqual(typeof writeFileCb2, 'function');
+        assert.notStrictEqual(fileName1, fileName2, 'имена двух файлов должны различаться');
+
+        // Ответ сокета приходит в обратном порядке: сначала второй (новый), потом первый (старый)
+        writeFileCb2(null, {});
+        writeFileCb1(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Подтверждаем, что в конфигурации остался URL второго файла
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(a.icon.value, '/floorplan-visualizer/' + fileName2, 'иконка этажа должна быть URL второго файла');
+        assert.notStrictEqual(a.icon.value, '/floorplan-visualizer/' + fileName1, 'иконка этажа не должна быть URL первого (устаревшего) файла');
+    });
+
+    it('pickerFileInput: устаревшая ошибка после смены сессии не показывается пользователю', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Закрываем модалку этажа A настоящей функцией и открываем модалку этажа B
+        sandbox.closeIconPicker();
+        sandbox.openFloorIconModal(1);
+
+        // Устаревшая загрузка этажа A завершается с ошибкой
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(new Error('write failed'), {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Устаревшая ошибка не должна показываться
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка сохранения файла', 'устаревшая ошибка не должна показываться после смены сессии');
+
+        // Состояние этажа B не должно измениться
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку от устаревшей загрузки');
+
+        // Состояние этажа A не должно измениться
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.isUndefined(a.icon, 'этаж A не должен получить иконку от устаревшей загрузки');
+    });
+
+    it('pickerFileInput: ошибка актуальной загрузки всё ещё отображается пользователю', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.ensureConfig();
+            sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+            sandbox.iconTarget = {type:'floor', idx: 0};
+            fakeEl.files = [{}];
+
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+            const changeCb = fakeEl._listeners.change[0];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(new Error('write failed'), {});
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            // Ошибка актуальной загрузки должна показываться
+            assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла', 'ошибка актуальной загрузки должна показываться пользователю');
+
+            // pickerIcon не должен измениться
+            assert.strictEqual(sandbox.__exposed.pickerIcon, null, 'pickerIcon не должен измениться при ошибке актуальной загрузки');
+
+            // Конфигурация не должна измениться
+            const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+            assert.isUndefined(a.icon, 'конфигурация этажа не должна измениться при ошибке актуальной загрузки');
+
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('pickerFileInput: удаление целевого этажа — нет исключения и конфиг не повреждён', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.ensureConfig();
+            sandbox.__exposed.config.floors.push(
+                {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+                {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+            );
+            sandbox.iconTarget = {type:'floor', idx: 0};
+            fakeEl.files = [{}];
+
+            // Регистрируем слушатель ДО вызова change
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+            const changeCb = fakeEl._listeners.change[0];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+            // Удаляем целевой этаж A
+            sandbox.__exposed.config.floors.splice(0, 1);
+
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(null, {});
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            assert.strictEqual(sandbox.__exposed.config.floors.length, 1, 'должен остаться только этаж B');
+            assert.strictEqual(sandbox.__exposed.config.floors[0].id, 'floor_b', 'оставшийся этаж — B');
+            assert.isUndefined(sandbox.__exposed.config.floors[0].icon, 'этаж B не должен получить иконку удалённого этажа A');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('pickerFileInput: удаление целевого слоя — нет исключения и конфиг не повреждён', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.ensureConfig();
+            sandbox.__exposed.config.floors.push({
+                id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[
+                    {id:'layer_x',name:'X',icon:null,devices:[]},
+                    {id:'layer_y',name:'Y',icon:null,devices:[]}
+                ]
+            });
+            sandbox.iconTarget = {type:'layer', fIdx: 0, lIdx: 0};
+            fakeEl.files = [{}];
+
+            // Регистрируем слушатель ДО вызова change
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+            const changeCb = fakeEl._listeners.change[0];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+            // Удаляем целевой слой layer_x
+            sandbox.__exposed.config.floors[0].layers.splice(0, 1);
+
+            assert.strictEqual(typeof writeFileCb, 'function');
+            writeFileCb(null, {});
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            assert.strictEqual(sandbox.__exposed.config.floors[0].layers.length, 1, 'должен остаться только слой Y');
+            assert.strictEqual(sandbox.__exposed.config.floors[0].layers[0].id, 'layer_y', 'оставшийся слой — Y');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('pickerFileInput: перестановка этажей во время незавершённой загрузки — иконка применяется к этажу с исходным ID', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        let fileName = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+            fileName = args[1];
+        });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Переставляем этажи: floor_a перемещается с индекса 0 на индекс 1
+        const floors = sandbox.__exposed.config.floors;
+        const tmp = floors[0];
+        floors[0] = floors[1];
+        floors[1] = tmp;
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Иконка должна применяться к floor_a по ID, даже если он теперь на индексе 1
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.strictEqual(a.icon.value, '/floorplan-visualizer/' + fileName, 'этаж A должен получить иконку по ID после перестановки');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку после перестановки этажей');
+    });
+
+    it('pickerFileInput: перестановка слоёв во время незавершённой загрузки — иконка применяется к слою с исходным ID', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({
+            id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[
+                {id:'layer_x',name:'X',icon:null,devices:[]},
+                {id:'layer_y',name:'Y',icon:null,devices:[]}
+            ]
+        });
+        sandbox.iconTarget = {type:'layer', fIdx: 0, lIdx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        let fileName = null;
+        socket.once('writeFile64', (...args) => {
+            writeFileCb = args[3];
+            fileName = args[1];
+        });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Переставляем слои: layer_x перемещается с индекса 0 на индекс 1
+        const layers = sandbox.__exposed.config.floors[0].layers;
+        const tmp = layers[0];
+        layers[0] = layers[1];
+        layers[1] = tmp;
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Иконка должна применяться к layer_x по ID, даже если он теперь на индексе 1
+        const floor = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        const layerX = floor.layers.find(l => l.id === 'layer_x');
+        const layerY = floor.layers.find(l => l.id === 'layer_y');
+        assert.strictEqual(layerX.icon.value, '/floorplan-visualizer/' + fileName, 'слой X должен получить иконку по ID после перестановки');
+        assert.strictEqual(layerY.icon, null, 'слой Y не должен получить иконку после перестановки слоёв');
+    });
+
+    it('pickerFileInput: загрузка файла, затем emoji — старая загрузка не перезаписывает emoji', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Пользователь выбирает emoji пока загрузка файла не завершена
+        sandbox.pickPickerEmoji('💡');
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.kind, 'emoji', 'pickerIcon остался emoji после завершения загрузки файла');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.value, '💡', ' pickerIcon.value остался emoji');
+        assert.strictEqual(a.icon.kind, 'emoji', 'конфигурация этажа содержит emoji, не файл');
+        assert.strictEqual(a.icon.value, '💡', 'конфигурация этажа содержит emoji значение');
+    });
+
+    it('pickerFileInput: загрузка файла, затем MFD-иконка — старая загрузка не перезаписывает MFD', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Пользователь выбирает MFD-иконку пока загрузка файла не завершена
+        sandbox.pickPickerMfd('light');
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.kind, 'mfd', 'pickerIcon остался mfd после завершения загрузки файла');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.value, 'light', 'pickerIcon.value остался light');
+        assert.strictEqual(a.icon.kind, 'mfd', 'конфигурация этажа содержит mfd, не файл');
+        assert.strictEqual(a.icon.value, 'light', 'конфигурация этажа содержит mfd значение');
+    });
+
+    it('pickerFileInput: загрузка файла, затем очистка иконки — старая загрузка не восстанавливает иконку', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Пользователь очищает иконку пока загрузка файла не завершена
+        sandbox.clearPickerIcon();
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(sandbox.__exposed.pickerIcon, null, 'pickerIcon остался null после завершения загрузки файла');
+        const previewBox = sandbox.document.getElementById('pickerPreviewBox');
+        const previewName = sandbox.document.getElementById('pickerPreviewName');
+        assert.strictEqual(previewBox.innerHTML, '📄', 'pickerPreviewBox остался пустым после завершения загрузки файла');
+        assert.strictEqual(previewName.textContent, 'не выбрано', 'pickerPreviewName остался пустым после завершения загрузки файла');
+        assert.strictEqual(a.icon, null, 'конфигурация этажа не содержит иконки после очистки');
+    });
+
+    it('pickerFileInput: устаревшая ошибка не показывает сообщение об ошибке', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова change
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Пользователь выбирает emoji пока загрузка файла не завершена — инвалидирует старую операцию
+        sandbox.pickPickerEmoji('💡');
+
+        assert.strictEqual(typeof writeFileCb, 'function');
+        // Завершаем старую загрузку с ошибкой
+        writeFileCb(new Error('write failed'), {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Устаревшая операция не должна показывать сообщение об ошибке
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка сохранения файла', 'устаревшая ошибка не должна показываться пользователю');
+        // Состояние не должно измениться
+        assert.strictEqual(sandbox.__exposed.pickerIcon.kind, 'emoji', 'pickerIcon остался emoji');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.value, '💡', 'pickerIcon.value остался emoji');
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(a.icon.kind, 'emoji', 'конфигурация содержит emoji, не файл');
+    });
+
+    it('pickerFileInput: этаж без ID — загрузка не изменяет ни один этаж', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.ensureConfig();
+            // Два этажа без ID
+            sandbox.__exposed.config.floors.push(
+                {name:'A',slug:'a',image:'',guides:[],layers:[]},
+                {name:'B',slug:'b',image:'',guides:[],layers:[]}
+            );
+            sandbox.iconTarget = {type:'floor', idx: 0};
+            fakeEl.files = [{}];
+
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+            const changeCb = fakeEl._listeners.change[0];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+            // socketWriteFile64 не должен вызываться, так как у этажа нет ID
+            assert.strictEqual(writeFileCb, null, 'writeFile64 не должен быть вызван для этажа без ID');
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            const a = sandbox.__exposed.config.floors[0];
+            const b = sandbox.__exposed.config.floors[1];
+            assert.isUndefined(a.icon, 'этаж A без ID не получил иконку');
+            assert.isUndefined(b.icon, 'этаж B без ID не получил иконку');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('pickerFileInput: слой без ID — загрузка не изменяет другой слой', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.ensureConfig();
+            sandbox.__exposed.config.floors.push({
+                id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[
+                    {name:'X',icon:null,devices:[]},
+                    {name:'Y',icon:null,devices:[]}
+                ]
+            });
+            sandbox.iconTarget = {type:'layer', fIdx: 0, lIdx: 0};
+            fakeEl.files = [{}];
+
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+            const changeCb = fakeEl._listeners.change[0];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+            // socketWriteFile64 не должен вызываться, так как у слоя нет ID
+            assert.strictEqual(writeFileCb, null, 'writeFile64 не должен быть вызван для слоя без ID');
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            const floor = sandbox.__exposed.config.floors[0];
+            assert.strictEqual(floor.layers[0].icon, null, 'слой X без ID не получил иконку');
+            assert.strictEqual(floor.layers[1].icon, null, 'слой Y без ID не получил иконку');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('pickerFileInput: родительский этаж слоя без ID — конфигурация не изменена', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        let unhandledRejection = null;
+        const onUnhandledRejection = (reason) => { unhandledRejection = reason; };
+        process.on('unhandledRejection', onUnhandledRejection);
+
+        try {
+            sandbox.__exposed.ensureConfig();
+            // Этаж без ID, но со слоями
+            sandbox.__exposed.config.floors.push({
+                name:'A',slug:'a',image:'',guides:[],layers:[
+                    {id:'layer_x',name:'X',icon:null,devices:[]},
+                    {id:'layer_y',name:'Y',icon:null,devices:[]}
+                ]
+            });
+            sandbox.iconTarget = {type:'layer', fIdx: 0, lIdx: 0};
+            fakeEl.files = [{}];
+
+            let writeFileCb = null;
+            socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+            const changeCb = fakeEl._listeners.change[0];
+            changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+            // socketWriteFile64 не должен вызываться, так как у родительского этажа нет ID
+            assert.strictEqual(writeFileCb, null, 'writeFile64 не должен быть вызван, если у родительского этажа нет ID');
+
+            await Promise.resolve();
+            sinon.restore();
+            await new Promise(resolve => setImmediate(resolve));
+
+            assert.isNull(unhandledRejection, 'не должно быть необработанного отклонения Promise');
+            const floor = sandbox.__exposed.config.floors[0];
+            assert.strictEqual(floor.layers[0].icon, null, 'слой X не получил иконку');
+            assert.strictEqual(floor.layers[1].icon, null, 'слой Y не получил иконку');
+        } finally {
+            process.removeListener('unhandledRejection', onUnhandledRejection);
+        }
+    });
+
+    it('pickerFileInput: ошибка чтения после выбора emoji не отображается', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Захватываем экземпляр FileReader
+        let capturedReader = null;
+        const origFileReader = sandbox.FileReader;
+        sandbox.FileReader = function () {
+            const inst = new origFileReader();
+            capturedReader = inst;
+            const origReadAsDataURL = inst.readAsDataURL.bind(inst);
+            inst.readAsDataURL = function () {
+                origReadAsDataURL();
+            };
+            return inst;
+        };
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Пользователь выбирает emoji пока чтение файла не завершено — инвалидирует старую операцию
+        sandbox.pickPickerEmoji('💡');
+
+        // Триггерим ошибку чтения на старой операции FileReader
+        capturedReader.onerror({ target: capturedReader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Устаревшая ошибка чтения не должна показываться
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка чтения файла', 'устаревшая ошибка чтения не должна показываться');
+
+        // Состояние не должно измениться (emoji выбран, конфигурация содержит emoji)
+        assert.strictEqual(sandbox.__exposed.pickerIcon.kind, 'emoji', 'pickerIcon остался emoji');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.value, '💡', 'pickerIcon.value остался emoji');
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(a.icon.kind, 'emoji', 'конфигурация этажа содержит emoji');
+        assert.strictEqual(a.icon.value, '💡', 'конфигурация этажа содержит emoji значение');
+    });
+
+    it('pickerFileInput: ошибка чтения после закрытия и повторного открытия модального окна не отображается в новой сессии', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Захватываем экземпляр FileReader
+        let capturedReader = null;
+        const origFileReader = sandbox.FileReader;
+        sandbox.FileReader = function () {
+            const inst = new origFileReader();
+            capturedReader = inst;
+            const origReadAsDataURL = inst.readAsDataURL.bind(inst);
+            inst.readAsDataURL = function () {
+                origReadAsDataURL();
+            };
+            return inst;
+        };
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Закрываем модалку этажа A и открываем модалку этажа B
+        sandbox.closeIconPicker();
+        sandbox.openFloorIconModal(1);
+
+        // Триггерим ошибку чтения для старой операции FileReader
+        capturedReader.onerror({ target: capturedReader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Устаревшая ошибка чтения не должна показываться
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка чтения файла', 'устаревшая ошибка чтения не должна показываться после смены сессии');
+
+        // Состояние этажа B не должно измениться
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку');
+
+        // Состояние этажа A не должно измениться
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.isUndefined(a.icon, 'этаж A не должен получить иконку');
+    });
+
+    it('pickerFileInput: ошибка чтения актуального файла всё ещё отображается пользователю', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        // Захватываем экземпляр FileReader
+        let capturedReader = null;
+        const origFileReader = sandbox.FileReader;
+        sandbox.FileReader = function () {
+            const inst = new origFileReader();
+            capturedReader = inst;
+            const origReadAsDataURL = inst.readAsDataURL.bind(inst);
+            inst.readAsDataURL = function () {
+                origReadAsDataURL();
+            };
+            return inst;
+        };
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Триггерим ошибку чтения для актуальной операции FileReader (без смены сессии)
+        capturedReader.onerror({ target: capturedReader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Ошибка чтения актуального файла должна показываться
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла', 'ошибка чтения актуального файла должна показываться пользователю');
     });
 
     function makeFileReaderError(sandbox) {
@@ -284,6 +1140,9 @@ describe('editor.js - socketCall() behavior', function () {
 
         makeFileReaderError(sandbox);
 
+        sandbox.__exposed.ensureConfig();
+        sandbox.iconTarget = {type:'floor', idx: 0};
+
         let writeFileCalled = false;
         socket.on('writeFile64', () => { writeFileCalled = true; });
 
@@ -296,6 +1155,30 @@ describe('editor.js - socketCall() behavior', function () {
 
         assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
         assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('pickerFileInput: ошибка чтения без iconTarget не отображается', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        makeFileReaderError(sandbox);
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        // iconTarget не установлен — цель отсутствует при запуске FileReader
+        sandbox.iconTarget = null;
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        await Promise.resolve();
+        await Promise.resolve();
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться при ошибке чтения');
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка чтения файла', 'ошибка чтения без целевого объекта не должна отображаться');
     });
 
     it('diskIconInput: не вызывает writeFile64 и показывает ошибку при FileReader.onerror', async function () {
@@ -370,6 +1253,10 @@ describe('editor.js - socketCall() behavior', function () {
         process.on('unhandledRejection', onUnhandledRejection);
 
         try {
+            sandbox.__exposed.ensureConfig();
+            sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+            sandbox.iconTarget = {type:'floor', idx: 0};
+
             let writeFileCb = null;
             socket.once('writeFile64', (...args) => {
                 writeFileCb = args[3];
@@ -382,9 +1269,6 @@ describe('editor.js - socketCall() behavior', function () {
             assert.strictEqual(typeof writeFileCb, 'function');
             writeFileCb(new Error('write failed'), {});
 
-            // Flush microtasks (catch handler runs) then restore real timers
-            // (sinon fakes setImmediate) and wait for the next event loop
-            // iteration where Node.js emits unhandledRejection.
             await Promise.resolve();
             sinon.restore();
             await new Promise(resolve => setImmediate(resolve));
@@ -395,6 +1279,134 @@ describe('editor.js - socketCall() behavior', function () {
         } finally {
             process.removeListener('unhandledRejection', onUnhandledRejection);
         }
+    });
+
+    it("handleImageUpload: обычное загрузку обновляет исходный этаж", async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:"floor_0",name:"Тест",slug:"test",image:"",guides:[],layers:[]});
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова handleImageUpload
+        let writeFileCb = null;
+        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+        assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
+
+        // Вызываем callback записи
+        writeFileCb(null, {});
+
+        // Сбрасываем микроочередь, чтобы выполнился .then()
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, "config.floors[0].image должен быть обновлён после успешной загрузки");
+    });
+
+    it("handleImageUpload: удалённый этаж не ломает другой этаж при гонке", async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:"floor_0",name:"A",slug:"a",image:"/floorplan-visualizer/old_a.png",guides:[],layers:[]},
+            {id:"floor_1",name:"B",slug:"b",image:"/floorplan-visualizer/old_b.png",guides:[],layers:[]}
+        );
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова handleImageUpload
+        let writeFileCb = null;
+        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+        assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
+
+        // Удаляем этаж A перед вызовом callback
+        sandbox.__exposed.config.floors.splice(0, 1);
+
+        // Вызываем callback записи
+        writeFileCb(null, {});
+
+        // Сбрасываем микроочередь
+        await Promise.resolve();
+
+        // Оставшийся этаж теперь на индексе 0, изображение не должно измениться
+        assert.strictEqual(sandbox.__exposed.config.floors.length, 1, 'должен остаться один этаж');
+        assert.strictEqual(sandbox.__exposed.config.floors[0].id, 'floor_1', 'оставшийся этаж — floor_1');
+        assert.strictEqual(sandbox.__exposed.config.floors[0].image, "/floorplan-visualizer/old_b.png", "этаж B не должен получить изображение удалённого этажа A");
+    });
+
+    it("handleImageUpload: этажи переставлены — изображение получает этаж с исходным ID", async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:"floor_a",name:"A",slug:"a",image:"/floorplan-visualizer/old_a.png",guides:[],layers:[]},
+            {id:"floor_b",name:"B",slug:"b",image:"/floorplan-visualizer/old_b.png",guides:[],layers:[]}
+        );
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова handleImageUpload
+        let writeFileCb = null;
+        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+
+        // Загрузка для этажа с индексом 1 (floor_b)
+        sandbox.__exposed.handleImageUpload(fakeEl, 1);
+        assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
+
+        // Переставляем этажи: floor_b перемещается на индекс 0
+        const floors = sandbox.__exposed.config.floors;
+        const tmp = floors[0];
+        floors[0] = floors[1];
+        floors[1] = tmp;
+
+        // Вызываем callback записи после перестановки
+        writeFileCb(null, {});
+
+        // Сбрасываем микроочередь, чтобы выполнился .then()
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const b = sandbox.__exposed.config.floors.find(f => f.id==="floor_b");
+        assert.match(b.image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, "этаж B должен получить изображение по ID, а не индексу");
+    });
+
+    it("handleImageUpload: удалённый этаж, массив короче — нет исключения и конфиг не повреждён", async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:"floor_0",name:"A",slug:"a",image:"",guides:[],layers:[]});
+        fakeEl.files = [{}];
+
+        // Регистрируем слушатель ДО вызова handleImageUpload
+        let writeFileCb = null;
+        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+
+        sandbox.__exposed.handleImageUpload(fakeEl, 0);
+        assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
+
+        // Удаляем последний этаж перед вызовом callback
+        sandbox.__exposed.config.floors.splice(0, 1);
+
+        // Вызываем callback записи
+        writeFileCb(null, {});
+
+        // Сбрасываем микроочередь
+        await Promise.resolve();
+
+        assert.isArray(sandbox.__exposed.config.floors, "config.floors должен остаться массивом");
+        assert.strictEqual(sandbox.__exposed.config.floors.length, 0, "config.floors должен быть пустым");
     });
 
     it('diskIconInput: показывает ошибку при отказе writeFile64', async function () {
@@ -1371,5 +2383,409 @@ describe('editor.js - safeUrl() behavior', function () {
         const { sandbox } = createSandbox();
         assert.strictEqual(sandbox.__exposed.safeUrl('/floorplan-visualizer/..%2F..%2Fetc/passwd'), '');
         assert.strictEqual(sandbox.__exposed.safeUrl('/FLOORPLAN-VISUALIZER/../../../etc/passwd'), '');
+    });
+
+    function captureFileReaderNoAuto(sandbox) {
+        let captured = null;
+        const orig = sandbox.FileReader;
+        sandbox.FileReader = function () {
+            const inst = new orig();
+            captured = inst;
+            inst.readAsDataURL = function () {
+                this.result = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+            };
+            return inst;
+        };
+        return { get reader() { return captured; } };
+    }
+
+    it('diskIconInput: ошибка чтения старой операции не вызывает showDebug после смены цели', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = 'slot_a';
+        sandbox.editingDevice = { id: 'dev_a', icon: { slots: {} } };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: смена цели на другой слот
+        sandbox.iconOpId++;
+        sandbox.slotTarget = 'slot_b';
+
+        capturedReader.reader.onerror({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('diskIconInput: ошибка сохранения старой операции не вызывает showDebug после инвалидации', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = 'slot_a';
+        sandbox.editingDevice = { id: 'dev_a', icon: { slots: {} } };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Инвалидация: закрытие модала устройства
+        sandbox.iconOpId++;
+        sandbox.slotTarget = null;
+        sandbox.editingDevice = null;
+
+        writeFileCb(new Error('write failed'), {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка сохранения файла');
+    });
+
+    it('diskIconInput: старый onload не записывает иконку в другое устройство после замены editingDevice', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = 'slot_power';
+        const oldDevice = { id: 'dev_a', icon: { slots: { slot_power: { kind: 'emoji', value: '🔌' } } } };
+        sandbox.editingDevice = oldDevice;
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Заменяем устройство на другое
+        const newDevice = { id: 'dev_b', icon: { slots: {} } };
+        sandbox.iconOpId++;
+        sandbox.editingDevice = newDevice;
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(newDevice.icon.slots['slot_power'], undefined, 'новое устройство не должно получить иконку');
+        assert.strictEqual(oldDevice.icon.slots['slot_power'].value, '🔌', 'стaroе устройство не должно быть изменено');
+    });
+
+    it('diskIconInput: старый onload не записывает иконку в другой слот', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = 'slot_a';
+        sandbox.editingDevice = { id: 'dev_a', icon: { slots: { slot_a: { kind: 'emoji', value: '🔌' } } } };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Переключаем слот на другой
+        sandbox.iconOpId++;
+        sandbox.slotTarget = 'slot_b';
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(sandbox.editingDevice.icon.slots['slot_b'], undefined, 'другой слот не должен получить иконку');
+        assert.strictEqual(sandbox.editingDevice.icon.slots['slot_a'].value, '🔌', 'исходный слот не должен быть изменён');
+    });
+
+    it('barIconInput: ошибка чтения старой операции не отображается после смены контекста', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: переключение на контекст устройства
+        sandbox.iconOpId++;
+        sandbox.slotTarget = 'slot_power';
+
+        capturedReader.reader.onerror({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('barIconInput: ошибка сохранения старой операции не отображается после смены контекста', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Инвалидация: закрытие настроек (контекст бара)
+        sandbox.iconOpId++;
+        sandbox.slotTarget = null;
+
+        writeFileCb(new Error('write failed'), {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.notInclude(sandbox.__debugMessages, 'Ошибка сохранения файла');
+    });
+
+    it('barIconInput: старый onload не перезаписывает barIcon после инвалидации', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Инвалидация: новый выбор файла для бара
+        sandbox.iconOpId++;
+        sandbox.slotTarget = '__bar';
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.deepStrictEqual(sandbox.barIcon, { kind: 'emoji', value: '💡' }, 'barIcon не должен быть перезаписан старой операцией');
+    });
+
+    it('diskIconInput и barIconInput: повторный выбор файла не применяет состояние старой операции к новой', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        // diskIconInput: первая операция
+        const capturedReader1 = captureFileReaderNoAuto(sandbox);
+        sandbox.slotTarget = 'slot_a';
+        sandbox.editingDevice = { id: 'dev_a', icon: { slots: {} } };
+        fakeEl.files = [{}];
+        const diskChangeCb = fakeEl._listeners.change[1];
+        diskChangeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // barIconInput: вторая операция (инвалидирует первую)
+        const capturedReader2 = captureFileReaderNoAuto(sandbox);
+        sandbox.iconOpId++;
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+        fakeEl.files = [{}];
+        const barChangeCb = fakeEl._listeners.change[2];
+        barChangeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Завершаем первую (стaruю) операцию - не должна примениться
+        let writeFileCb1 = null;
+        socket.once('writeFile64', (...args) => { writeFileCb1 = args[3]; });
+        capturedReader1.reader.onload({ target: capturedReader1.reader });
+        assert.strictEqual(typeof writeFileCb1, 'function');
+        writeFileCb1(null, {});
+
+        await Promise.resolve();
+        assert.strictEqual(sandbox.editingDevice.icon.slots['slot_a'], undefined, 'старая операция diskIconInput не должна примениться');
+
+        // Завершаем вторую (актуальную) операцию
+        let writeFileCb2 = null;
+        socket.once('writeFile64', (...args) => { writeFileCb2 = args[3]; });
+        capturedReader2.reader.onload({ target: capturedReader2.reader });
+        assert.strictEqual(typeof writeFileCb2, 'function');
+        writeFileCb2(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(sandbox.barIcon.kind, 'url', 'актуальная операция barIconInput должна примениться');
+        assert.strictEqual(sandbox.barIcon.value.indexOf('/floorplan-visualizer/'), 0, 'barIcon должен иметь URL загруженного файла');
+    });
+
+    it('diskIconInput: актуальная операция успешно устанавливает иконку в слот устройства', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = 'slot_power';
+        sandbox.editingDevice = { id: 'dev_a', icon: { slots: { slot_power: { kind: 'emoji', value: '🔌' } } } };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(sandbox.editingDevice.icon.slots['slot_power'].kind, 'url');
+        assert.strictEqual(sandbox.editingDevice.icon.slots['slot_power'].value.indexOf('/floorplan-visualizer/'), 0);
+    });
+
+    it('barIconInput: актуальная операция успешно устанавливает barIcon', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(sandbox.barIcon.kind, 'url');
+        assert.strictEqual(sandbox.barIcon.value.indexOf('/floorplan-visualizer/'), 0);
+    });
+
+    it('diskIconInput: ошибка чтения актуальной операции всё ещё показывается пользователю', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        // FileReader вызывает onerror сразу
+        const origFileReader = sandbox.FileReader;
+        sandbox.FileReader = function () {
+            const inst = new origFileReader();
+            inst.readAsDataURL = function () {
+                this.result = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+                if (inst.onerror) inst.onerror({ target: inst });
+            };
+            return inst;
+        };
+
+        sandbox.slotTarget = 'slot_a';
+        sandbox.editingDevice = { id: 'dev_a', icon: { slots: {} } };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[1];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.include(sandbox.__debugMessages, 'Ошибка чтения файла');
+    });
+
+    it('barIconInput: ошибка сохранения актуальной операции всё ещё показывается пользователю', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        writeFileCb(new Error('write failed'), {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
     });
 });
