@@ -2401,6 +2401,166 @@ describe('editor.js - safeUrl() behavior', function () {
         return { get reader() { return captured; } };
     }
 
+    it('pickerFileInput: старый onload не вызывает writeFile64 после выбора emoji', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: выбор emoji после запуска загрузки файла
+        sandbox.pickPickerEmoji('💡');
+
+        // Старый onload срабатывает после инвалидации
+        capturedReader.reader.onload({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться после инвалидации выбором emoji');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.kind, 'emoji', 'pickerIcon остался emoji');
+    });
+
+    it('pickerFileInput: старый onload не вызывает writeFile64 после выбора MFD', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: выбор MFD после запуска загрузки файла
+        sandbox.pickPickerMfd('light');
+
+        // Старый onload срабатывает после инвалидации
+        capturedReader.reader.onload({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться после инвалидации выбором MFD');
+        assert.strictEqual(sandbox.__exposed.pickerIcon.kind, 'mfd', 'pickerIcon остался mfd');
+    });
+
+    it('pickerFileInput: старый onload не вызывает writeFile64 после очистки иконки', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: очистка иконки после запуска загрузки файла
+        sandbox.clearPickerIcon();
+
+        // Старый onload срабатывает после инвалидации
+        capturedReader.reader.onload({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться после инвалидации очисткой иконки');
+        assert.strictEqual(sandbox.__exposed.pickerIcon, null, 'pickerIcon должен остаться null');
+    });
+
+    it('pickerFileInput: старый onload не вызывает writeFile64 после смены цели', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push(
+            {id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'',guides:[],layers:[]}
+        );
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: смена цели на этаж B после запуска загрузки файла
+        sandbox.iconTarget = {type:'floor', idx: 1};
+
+        // Старый onload срабатывает после инвалидации — socketWriteFile64 может быть вызван,
+        // но результат не должен применяться (защита в .then() через iconTarget!==target)
+        capturedReader.reader.onload({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        const b = sandbox.__exposed.config.floors.find(f => f.id === 'floor_b');
+        assert.isUndefined(a.icon, 'этаж A не должен получить иконку после смены цели');
+        assert.isUndefined(b.icon, 'этаж B не должен получить иконку после смены цели');
+    });
+
+    it('pickerFileInput: актуальная загрузка успешно применяет иконку', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({id:'floor_a',name:'A',slug:'a',image:'',guides:[],layers:[]});
+        sandbox.iconTarget = {type:'floor', idx: 0};
+        fakeEl.files = [{}];
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+        const changeCb = fakeEl._listeners.change[0];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Старый onload срабатывает без инвалидации
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        const a = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(a.icon.kind, 'url', 'актуальная загрузка применяет иконку');
+        assert.strictEqual(a.icon.value.indexOf('/floorplan-visualizer/'), 0, 'иконка имеет корректный URL');
+    });
+
     it('diskIconInput: ошибка чтения старой операции не вызывает showDebug после смены цели', async function () {
         const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
