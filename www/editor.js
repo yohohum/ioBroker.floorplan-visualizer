@@ -739,8 +739,8 @@ function getBar(t){return(t==='floor'?config.floorBar:config.layerBar)||barDefau
 function barIconHtml(icon,h){if(!icon)return'';if(icon.kind==='emoji')return'<span style="font-size:'+h+';line-height:1">'+esc(icon.value)+'</span>';var u='';if(icon.kind==='mfd'){var n=safeMfdName(icon.value);if(!n)return'';u=mfdBaseUrl+n+'.png';}else{u=safeUrl(icon.value);if(!u)return'';}return'<span class="im" style="width:'+h+';height:'+h+';background-color:currentColor;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 function updateBarIconPreview(){$('barIconPreview').innerHTML=barIcon?barIconHtml(barIcon,'28px'):'';}
 function openBarDisk(){iconOpId++;slotTarget='__bar';$('barIconInput').click();}
-function openBarMfd(){slotTarget='__bar';openMfdPalette();}
-function clearBarIcon(){barIcon=null;updateBarIconPreview();}
+function openBarMfd(){iconOpId++;slotTarget='__bar';openMfdPalette();}
+function clearBarIcon(){iconOpId++;barIcon=null;updateBarIconPreview();}
 function fillBarFields(){var s=getBar(gv('barTarget'));sv('bar-height',s.height);sv('bar-width',s.width);sv('bar-gap',s.gap);sv('bar-radius',s.radius);sv('bar-orient',s.orient);sv('bar-position',s.position);sv('bar-align',s.align);sv('bar-textalign',s.textAlign||'left');sv('bar-iconpos',s.iconPos||'left');
 barIcon=s.icon||null;updateBarIconPreview();
 fillFont($('bar-a-ff'),s.active.font.family);fillWeight($('bar-a-fw'),s.active.font.weight);

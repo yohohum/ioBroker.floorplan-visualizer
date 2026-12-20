@@ -130,6 +130,8 @@ window.__exposed = {
     set barIcon(v) { barIcon = v; },
     openDiskForSlot: openDiskForSlot,
     openBarDisk: openBarDisk,
+    openBarMfd: openBarMfd,
+    clearBarIcon: clearBarIcon,
     openEditDeviceModal: openEditDeviceModal,
     openAddDeviceModal: openAddDeviceModal,
     closeDeviceModal: closeDeviceModal,
@@ -1281,18 +1283,18 @@ describe('editor.js - socketCall() behavior', function () {
         }
     });
 
-    it("handleImageUpload: обычное загрузку обновляет исходный этаж", async function () {
+    it('handleImageUpload: обычное загрузку обновляет исходный этаж', async function () {
         const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
         sandbox.__exposed.ensureConfig();
-        sandbox.__exposed.config.floors.push({id:"floor_0",name:"Тест",slug:"test",image:"",guides:[],layers:[]});
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'Тест',slug:'test',image:'',guides:[],layers:[]});
         fakeEl.files = [{}];
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
 
         sandbox.__exposed.handleImageUpload(fakeEl, 0);
         assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
@@ -1305,24 +1307,24 @@ describe('editor.js - socketCall() behavior', function () {
         sinon.restore();
         await new Promise(resolve => setImmediate(resolve));
 
-        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, "config.floors[0].image должен быть обновлён после успешной загрузки");
+        assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, 'config.floors[0].image должен быть обновлён после успешной загрузки');
     });
 
-    it("handleImageUpload: удалённый этаж не ломает другой этаж при гонке", async function () {
+    it('handleImageUpload: удалённый этаж не ломает другой этаж при гонке', async function () {
         const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
         sandbox.__exposed.ensureConfig();
         sandbox.__exposed.config.floors.push(
-            {id:"floor_0",name:"A",slug:"a",image:"/floorplan-visualizer/old_a.png",guides:[],layers:[]},
-            {id:"floor_1",name:"B",slug:"b",image:"/floorplan-visualizer/old_b.png",guides:[],layers:[]}
+            {id:'floor_0',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]},
+            {id:'floor_1',name:'B',slug:'b',image:'/floorplan-visualizer/old_b.png',guides:[],layers:[]}
         );
         fakeEl.files = [{}];
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
 
         sandbox.__exposed.handleImageUpload(fakeEl, 0);
         assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
@@ -1339,24 +1341,24 @@ describe('editor.js - socketCall() behavior', function () {
         // Оставшийся этаж теперь на индексе 0, изображение не должно измениться
         assert.strictEqual(sandbox.__exposed.config.floors.length, 1, 'должен остаться один этаж');
         assert.strictEqual(sandbox.__exposed.config.floors[0].id, 'floor_1', 'оставшийся этаж — floor_1');
-        assert.strictEqual(sandbox.__exposed.config.floors[0].image, "/floorplan-visualizer/old_b.png", "этаж B не должен получить изображение удалённого этажа A");
+        assert.strictEqual(sandbox.__exposed.config.floors[0].image, '/floorplan-visualizer/old_b.png', 'этаж B не должен получить изображение удалённого этажа A');
     });
 
-    it("handleImageUpload: этажи переставлены — изображение получает этаж с исходным ID", async function () {
+    it('handleImageUpload: этажи переставлены — изображение получает этаж с исходным ID', async function () {
         const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
         sandbox.__exposed.ensureConfig();
         sandbox.__exposed.config.floors.push(
-            {id:"floor_a",name:"A",slug:"a",image:"/floorplan-visualizer/old_a.png",guides:[],layers:[]},
-            {id:"floor_b",name:"B",slug:"b",image:"/floorplan-visualizer/old_b.png",guides:[],layers:[]}
+            {id:'floor_a',name:'A',slug:'a',image:'/floorplan-visualizer/old_a.png',guides:[],layers:[]},
+            {id:'floor_b',name:'B',slug:'b',image:'/floorplan-visualizer/old_b.png',guides:[],layers:[]}
         );
         fakeEl.files = [{}];
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
 
         // Загрузка для этажа с индексом 1 (floor_b)
         sandbox.__exposed.handleImageUpload(fakeEl, 1);
@@ -1376,22 +1378,22 @@ describe('editor.js - socketCall() behavior', function () {
         sinon.restore();
         await new Promise(resolve => setImmediate(resolve));
 
-        const b = sandbox.__exposed.config.floors.find(f => f.id==="floor_b");
-        assert.match(b.image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, "этаж B должен получить изображение по ID, а не индексу");
+        const b = sandbox.__exposed.config.floors.find(f => f.id==='floor_b');
+        assert.match(b.image, /^\/floorplan-visualizer\/floor_\d+_\d+\.png$/, 'этаж B должен получить изображение по ID, а не индексу');
     });
 
-    it("handleImageUpload: удалённый этаж, массив короче — нет исключения и конфиг не повреждён", async function () {
+    it('handleImageUpload: удалённый этаж, массив короче — нет исключения и конфиг не повреждён', async function () {
         const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
         sandbox.__exposed.ensureConfig();
-        sandbox.__exposed.config.floors.push({id:"floor_0",name:"A",slug:"a",image:"",guides:[],layers:[]});
+        sandbox.__exposed.config.floors.push({id:'floor_0',name:'A',slug:'a',image:'',guides:[],layers:[]});
         fakeEl.files = [{}];
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once("writeFile64", (...args) => { writeFileCb = args[3]; });
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
 
         sandbox.__exposed.handleImageUpload(fakeEl, 0);
         assert.isFunction(writeFileCb, 'writeFile64 callback должен быть перехвачен');
@@ -1405,8 +1407,8 @@ describe('editor.js - socketCall() behavior', function () {
         // Сбрасываем микроочередь
         await Promise.resolve();
 
-        assert.isArray(sandbox.__exposed.config.floors, "config.floors должен остаться массивом");
-        assert.strictEqual(sandbox.__exposed.config.floors.length, 0, "config.floors должен быть пустым");
+        assert.isArray(sandbox.__exposed.config.floors, 'config.floors должен остаться массивом');
+        assert.strictEqual(sandbox.__exposed.config.floors.length, 0, 'config.floors должен быть пустым');
     });
 
     it('diskIconInput: показывает ошибку при отказе writeFile64', async function () {
@@ -2787,5 +2789,183 @@ describe('editor.js - safeUrl() behavior', function () {
         await new Promise(resolve => setImmediate(resolve));
 
         assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла');
+    });
+
+    it('barIconInput: старая операция не применяется после openBarMfd', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: выбор MFD-иконки для baru
+        sandbox.__exposed.openBarMfd();
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться после инвалидации openBarMfd');
+        assert.deepStrictEqual(sandbox.barIcon, { kind: 'emoji', value: '💡' }, 'barIcon не должен быть изменён старой операцией после openBarMfd');
+    });
+
+    it('barIconInput: старая операция не восстанавливает barIcon после clearBarIcon', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // Инвалидация: очистка иконки бара
+        sandbox.__exposed.clearBarIcon();
+        assert.strictEqual(sandbox.barIcon, null, 'barIcon должен быть очищен');
+
+        let writeFileCalled = false;
+        socket.on('writeFile64', () => { writeFileCalled = true; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.isFalse(writeFileCalled, 'writeFile64 не должен вызываться после инвалидации clearBarIcon');
+        assert.strictEqual(sandbox.barIcon, null, 'barIcon должен остаться null после устаревшей операции');
+    });
+
+    it('barIconInput: актуальная операция работает после openBarMfd', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(sandbox.barIcon.kind, 'url');
+        assert.strictEqual(sandbox.barIcon.value.indexOf('/floorplan-visualizer/'), 0);
+    });
+
+    it('clearBarIcon: очистка иконки работает', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+
+        sandbox.__exposed.clearBarIcon();
+        assert.strictEqual(sandbox.barIcon, null);
+    });
+
+    it('barIconInput: старый .then() не применяется после openBarMfd при незавершённом Promise', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+        fakeEl.innerHTML = '<span style="font-size:28px;line-height:1">💡</span>';
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // onload вызывается ДО инвалидации — socketWriteFile64 вызывается, Promise остаётся pending
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Инвалидация: выбор MFD-иконки для baru — iconOpId увеличивается
+        sandbox.__exposed.openBarMfd();
+
+        // Разрешаем ранее созданный Promise ПОСЛЕ инвалидации
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.deepStrictEqual(sandbox.barIcon, { kind: 'emoji', value: '💡' }, 'старый .then() не должен изменить barIcon после openBarMfd');
+        const previewBox = sandbox.document.getElementById('barIconPreview');
+        assert.include(previewBox.innerHTML, '💡', 'превью бара всё ещё содержит emoji-иконку после устаревшего .then()');
+    });
+
+    it('barIconInput: старый .then() не восстанавливает barIcon после clearBarIcon при незавершённом Promise', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const capturedReader = captureFileReaderNoAuto(sandbox);
+
+        sandbox.slotTarget = '__bar';
+        sandbox.barIcon = { kind: 'emoji', value: '💡' };
+        fakeEl.innerHTML = '<span style="font-size:28px;line-height:1">💡</span>';
+
+        fakeEl.files = [{}];
+        const changeCb = fakeEl._listeners.change[2];
+        changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
+
+        // onload вызывается ДО инвалидации — socketWriteFile64 вызывается, Promise остаётся pending
+        let writeFileCb = null;
+        socket.once('writeFile64', (...args) => { writeFileCb = args[3]; });
+
+        capturedReader.reader.onload({ target: capturedReader.reader });
+        assert.strictEqual(typeof writeFileCb, 'function');
+
+        // Инвалидация: очистка иконки бара — iconOpId увеличивается, barIcon = null
+        sandbox.__exposed.clearBarIcon();
+        assert.strictEqual(sandbox.barIcon, null, 'barIcon должен быть очищен');
+
+        // Разрешаем ранее созданный Promise ПОСЛЕ инвалидации
+        writeFileCb(null, {});
+
+        await Promise.resolve();
+        sinon.restore();
+        await new Promise(resolve => setImmediate(resolve));
+
+        assert.strictEqual(sandbox.barIcon, null, 'barIcon должен остаться null после устаревшего .then()');
+        const previewBox = sandbox.document.getElementById('barIconPreview');
+        assert.strictEqual(previewBox.innerHTML, '', 'превью бара остаётся пустым после устаревшего .then()');
     });
 });
