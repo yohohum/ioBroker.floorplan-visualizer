@@ -43,7 +43,7 @@ function sv(id,v){$(id).value=v;}
 // Uses /_socket/info.js which provides socketUrl, socketSession and other parameters
 let socket = null;
 let socketReady = false;
-let socketSession = '';
+let adapterSocketSession = '';
 let pendingRequests = [];
 let connectTimeout = null;
 
@@ -55,7 +55,7 @@ let connectionPromise = null;
 function connectSocket() {
     // Load socket info from /_socket/info.js (provided by Web Adapter)
     const socketUrl = window.socketUrl || window.location.origin;
-    socketSession = window.socketSession || '';
+    adapterSocketSession = window.socketSession || '';
 
     if (connectionState === 'connecting' || connectionState === 'connected') {
         return connectionPromise;
@@ -107,7 +107,7 @@ function connectSocket() {
             connected = true;
             // authenticate callback signature: (isOk, isSecure) - both booleans
             // Runs on initial connect and on every successful reconnect.
-            socket.emit('authenticate', socketSession, function(isOk, isSecure) {
+            socket.emit('authenticate', adapterSocketSession, function(isOk, isSecure) {
                 authDone = true;
                 if (isOk) {
                     socketReady = true;

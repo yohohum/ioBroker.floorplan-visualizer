@@ -116,7 +116,7 @@ window.__exposed = {
     set editingFloorIdx(v) { editingFloorIdx = v; },
     get ready() { return socketReady; },
     get state() { return connectionState; },
-    get session() { return socketSession; },
+    get session() { return adapterSocketSession; },
     get pendingCount() { return pendingRequests.length; },
     get loadConfigCallCount() { return loadConfigCallCount; },
     get config() { return config; },
