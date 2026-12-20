@@ -301,7 +301,10 @@ async function socketReadFile64(adapter, fileName) {
 }
 
 async function socketWriteFile64(adapter, fileName, data) {
-    return await socketCall('writeFile64', adapter, fileName, data);
+    // VIS-2 pattern: writeFile is used for base64 string data;
+    // writeFile64 is only for binary data (VIS-2 converts to base64 string first).
+    // All callers pass base64 string data, so writeFile is the correct event.
+    return await socketCall('writeFile', adapter, fileName, data);
 }
 
 async function socketReadDir(adapter, dirName) {
