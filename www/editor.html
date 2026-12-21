@@ -216,11 +216,17 @@ body{font-family:Roboto,'Segoe UI',sans-serif;background:#f7f9fc;color:#1a1c20;p
 <div class="mo" id="floorEditModal"><div class="modal"><h2>Этаж</h2>
 <div class="md-field indent"><label for="floorEditName">Название</label><input id="floorEditName" placeholder="Название этажа"></div>
 <div class="md-field indent"><label for="floorEditSlug">Идентификатор для ссылки</label><input id="floorEditSlug" placeholder="Например: floor_1"></div>
+<div class="md-field indent"><label>Иконка</label><div style="display:flex;gap:6px;align-items:center"><span id="floorEditIconPreview" style="width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center"></span><button class="md-btn tonal small" onclick="openFloorIconFromEditor()">Выбрать иконку</button></div></div>
 <div class="md-field indent"><span>Картинка плана</span>
 <div class="picker-preview"><img id="floorEditPreview" class="floor-edit-preview" alt="Превью плана"></div>
 <button class="md-btn tonal small" onclick="document.getElementById('floorEditImageInput').click()">🖼️ Загрузить картинку плана</button>
 </div>
 <div class="ma"><button class="md-btn text" onclick="closeFloorEditModal()">Отменить</button><button class="md-btn filled" onclick="saveFloorEdit()">Сохранить</button></div>
+</div></div>
+<div class="mo" id="layerEditModal"><div class="modal"><h2>Редактировать слой</h2>
+<div class="md-field indent"><label for="layerEditName">Название</label><input id="layerEditName" placeholder="Название слоя"></div>
+<div class="md-field indent"><label>Иконка</label><div style="display:flex;gap:6px;align-items:center"><span id="layerEditIconPreview" style="width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center"></span><button class="md-btn tonal small" onclick="openLayerIconFromEditor()">Выбрать иконку</button></div></div>
+<div class="ma"><button class="md-btn text" onclick="closeLayerEditModal()">Отменить</button><button class="md-btn filled" onclick="saveLayerEdit()">Сохранить</button></div>
 </div></div>
 <div class="mo" id="iconPickerModal"><div class="modal"><h2 id="pickerTitle">Выбор иконки</h2>
 <div class="picker-preview"><div class="pv-box" id="pickerPreviewBox">📄</div><div class="pv-name" id="pickerPreviewName">не выбрано</div><button class="md-btn danger small" onclick="clearPickerIcon()">✕ Удалить</button></div>

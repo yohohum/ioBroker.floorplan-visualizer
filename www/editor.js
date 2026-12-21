@@ -9,6 +9,7 @@ var selectedDevices=new Set();
 var CACHE_BUSTER='?v='+Date.now();
 var lastRenderedFloorId=null;
 var editingFloorIdx=null;
+var editingLayerIdx=null;
 var DEF_VF={family:'Arial',weight:'400',size:'12px',color:'#fff',bgColor:'transparent',position:'overlay'};
 var DEF_NF={family:'Arial',weight:'400',size:'12px',color:'#fff',bgColor:'transparent',position:'bottom'};
 var FONTS=['Arial','Arial Black','Verdana','Tahoma','Trebuchet MS','Segoe UI','Roboto','Open Sans','Lato','Montserrat','Times New Roman','Georgia','Garamond','Courier New','Lucida Console','Impact','Comic Sans MS'];
@@ -663,12 +664,11 @@ h+='<div class="fte'+(f.id===currentFloorId?' active':'')+'" onclick="selectFloo
 h+='<span class="btn-ic">'+iconHtml(f.icon,'16px')+'</span>';
 h+='<span class="btn-label" style="text-align:'+ta+'">'+esc(f.name)+'</span>';
 h+='<button class="act" onclick="event.stopPropagation();openFloorEditModal('+i+')" title="Редактировать этаж">✏️</button>';
-h+='<button class="act" onclick="event.stopPropagation();openFloorIconModal('+i+')" title="Иконка">🖼️</button>';
-h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',-1)">↑</button>';
-h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',1)">↓</button>';
-h+='<button class="act" onclick="event.stopPropagation();removeFloor('+i+',event)">×</button>';
+h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',-1)" title="Переместить вперед">↑</button>';
+h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',1)" title="Переместить назад">↓</button>';
+h+='<button class="act" onclick="event.stopPropagation();removeFloor('+i+',event)" title="Удалить этаж">×</button>';
 h+='</div>';}
-h+='<button class="md-btn filled small" onclick="addFloor()">+ Этаж</button><span class="spacer"></span>'+(currentFloorId?'<button class="md-btn tonal small" onclick="openPreview(\''+jsHtmlSafe(currentFloorId)+'\')">👁 Просмотр</button>':'');c.innerHTML=h;}
+h+='<button class="md-btn tonal small" onclick="addFloor()">+ Этаж</button><span class="spacer"></span>'+(currentFloorId?'<button class="md-btn tonal small" onclick="openPreview(\''+jsHtmlSafe(currentFloorId)+'\')">👁 Просмотр</button>':'');c.innerHTML=h;}
 // === РЕДАКТИРОВАНИЕ ЭТАЖА ===
 function openFloorEditModal(fIdx){
 editingFloorIdx=fIdx;
@@ -678,8 +678,29 @@ sv('floorEditSlug',f.slug||'');
 var img=$('floorEditPreview');
 if(f.image){img.src=imageUrl(f.image)+CACHE_BUSTER;img.style.display='block';}
 else{img.src='';img.style.display='none';}
+var ip=$('floorEditIconPreview');
+if(ip){ip.innerHTML=iconHtml(f.icon,'32px');}
 $('floorEditModal').classList.add('active');
 }
+function openFloorIconFromEditor(){iconTarget={type:'floor',idx:editingFloorIdx};pickerIcon=config.floors[editingFloorIdx].icon||null;pickerTab='emoji';$('pickerTitle').textContent='Иконка этажа: '+config.floors[editingFloorIdx].name;openIconPicker();}
+function openLayerEditModal(fIdx,lIdx){
+var f=config.floors[fIdx];var l=f.layers[lIdx];
+editingFloorIdx=fIdx;
+editingLayerIdx=lIdx;
+sv('layerEditName',l.name||'');
+var ip=$('layerEditIconPreview');
+if(ip){ip.innerHTML=iconHtml(l.icon,'32px');}
+$('layerEditModal').classList.add('active');
+}
+function closeLayerEditModal(){$('layerEditModal').classList.remove('active');editingFloorIdx=null;editingLayerIdx=null;}
+function saveLayerEdit(){
+if(editingFloorIdx==null||editingLayerIdx==null)return;
+var f=config.floors[editingFloorIdx];var l=f.layers[editingLayerIdx];
+l.name=gv('layerEditName')||'Слой';
+saveConfig(renderFloorWorkspace);
+closeLayerEditModal();
+}
+function openLayerIconFromEditor(){iconTarget={type:'layer',fIdx:editingFloorIdx,lIdx:editingLayerIdx};var f=config.floors[editingFloorIdx];var l=f.layers[editingLayerIdx];pickerIcon=l.icon||null;pickerTab='emoji';$('pickerTitle').textContent='Иконка слоя: '+l.name;openIconPicker();}
 function closeFloorEditModal(){
 $('floorEditModal').classList.remove('active');
 editingFloorIdx=null;
@@ -761,10 +782,9 @@ chips+='<div class="lc'+(l.id===currentLayerId?' active':'')+'" onclick="selectL
 chips+='<span class="btn-ic">'+iconHtml(l.icon,'14px')+'</span>';
 chips+='<span class="btn-label" style="text-align:'+ta+'">'+esc(l.name)+'</span>';
 chips+='<button class="act" onclick="event.stopPropagation();renameLayer('+fIdx+','+i+')" title="Переименовать">✏️</button>';
-chips+='<button class="act" onclick="event.stopPropagation();openLayerIconModal('+fIdx+','+i+')" title="Иконка">🖼️</button>';
-chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',-1)">↑</button>';
-chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',1)">↓</button>';
-chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+jsHtmlSafe(l.id)+'\',event)">×</button>';
+chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',-1)" title="Переместить вперед">↑</button>';
+chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',1)" title="Переместить назад">↓</button>';
+chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+jsHtmlSafe(l.id)+'\',event)" title="Удалить слой">×</button>';
 chips+='</div>';});
 var imgUrl=safeUrl(floor.image);
 var h='<div class="ftb"><strong>Слои:</strong><div class="ls">'+chips+'<button class="md-btn tonal small" onclick="addLayer('+fIdx+')">+ Слой</button></div><span class="spacer"></span><button class="md-btn filled small" onclick="openAddDeviceModal('+fIdx+')">+ Объект</button></div>';
@@ -790,10 +810,9 @@ chips+='<div class="lc'+(l.id===currentLayerId?' active':'')+'" onclick="selectL
 chips+='<span class="btn-ic">'+iconHtml(l.icon,'14px')+'</span>';
 chips+='<span class="btn-label" style="text-align:'+ta+'">'+esc(l.name)+'</span>';
 chips+='<button class="act" onclick="event.stopPropagation();renameLayer('+fIdx+','+i+')" title="Переименовать">✏️</button>';
-chips+='<button class="act" onclick="event.stopPropagation();openLayerIconModal('+fIdx+','+i+')" title="Иконка">🖼️</button>';
-chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',-1)">↑</button>';
-chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',1)">↓</button>';
-chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+jsHtmlSafe(l.id)+'\',event)">×</button>';
+chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',-1)" title="Переместить вперед">↑</button>';
+chips+='<button class="act" onclick="event.stopPropagation();moveLayer('+fIdx+','+i+',1)" title="Переместить назад">↓</button>';
+chips+='<button class="act" onclick="event.stopPropagation();removeLayer('+fIdx+',\''+jsHtmlSafe(l.id)+'\',event)" title="Удалить слой">×</button>';
 chips+='</div>';});
 lsEl.innerHTML=chips;
 }
@@ -807,7 +826,7 @@ renderPlanMarkers(getCurrentFloor().floor,getCurrentFloor().idx);
 updateAlignPanel();
 }
 function addLayer(fIdx){var n=prompt('Название слоя:','Новый слой');if(!n)return;var f=config.floors[fIdx];if(!f.layers)f.layers=[];var nl={id:'layer_'+Date.now(),name:n,devices:[]};f.layers.push(nl);currentLayerId=nl.id;saveConfig(renderFloorWorkspace);}
-function renameLayer(fIdx,lIdx){var f=config.floors[fIdx];var l=f.layers[lIdx];var n=prompt('Новое название слоя:',l.name);if(n&&n.trim()){l.name=n.trim();saveConfig(renderFloorWorkspace);}}
+function renameLayer(fIdx,lIdx){openLayerEditModal(fIdx,lIdx);}
 function removeLayer(fIdx,lId,e){if(e)e.stopPropagation();if(!confirm('Удалить слой?'))return;var f=config.floors[fIdx];var i=f.layers.findIndex(function(l){return l.id===lId;});if(i>=0)f.layers.splice(i,1);if(currentLayerId===lId)currentLayerId=null;saveConfig(renderFloorWorkspace);}
 function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();var floorId=(config&&config.floors&&config.floors[fIdx]&&config.floors[fIdx].id)||null;r.onerror=function(){showDebug('Ошибка чтения файла');};r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(floorId&&config.floors&&config.floors.length>0){for(var i=0;i<config.floors.length;i++){if(config.floors[i].id===floorId){config.floors[i].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);break;}}}}).catch(function(){showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f)}
 function openSettingsModal(){sv('screenBg',config.screenBg||'#f7f9fc');sv('planBg',config.planBg||'#2a2f36');sv('backdropRadius',config.backdropRadius!=null?config.backdropRadius:16);sv('scaleMode',config.scaleMode||'height');fillBarFields();$('settingsModal').classList.add('active');$('settingsModal').querySelector('.modal').scrollTop=0;}
@@ -1065,11 +1084,11 @@ return r.json();
 var icons=(data&&data.icons)||[];
 allMfdIcons=icons;
 mfdBaseUrl=data&&data.baseUrl?data.baseUrl:'/icons-mfd-png/';
-renderMfdPalette(allMfdIcons);
+renderPickerContent();
 }).catch(function(){
 allMfdIcons=[];
 mfdBaseUrl='/icons-mfd-png/';
-renderMfdPalette([]);
+renderPickerContent();
 });
 }
 function renderMfdPalette(icons){var s=gv('mfdSearch').toLowerCase().trim();var f=icons.filter(function(n){return!s||n.indexOf(s)!==-1;});var p=$('mfdPalette');if(!f.length){p.innerHTML='<div class="tl">Нет</div>';return;}var h='';f.forEach(function(n){var sn=safeMfdName(n);if(!sn)return;var u=mfdBaseUrl+sn+'.png'+CACHE_BUSTER;h+='<div class="io" onclick="selectMfd(\''+jsHtmlSafe(sn)+'\')"><div class="ipv"><span class="im" style="width:32px;height:32px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span></div><div class="in">'+esc(n)+'</div></div>';});p.innerHTML=h;}
@@ -1100,7 +1119,7 @@ function filterTree(){renderObjectTree();}
 function selectObject(id){if(!objectTreeContext)return;if(objectTreeContext.target==='main')sv('deviceId',id);else setExtraIdValue(objectTreeContext.extraIndex,id);closeTreeModal();}
 window.addFloor=addFloor;window.removeFloor=removeFloor;window.selectFloor=selectFloor;window.selectLayer=selectLayer;window.addLayer=addLayer;window.removeLayer=removeLayer;window.renameLayer=renameLayer;window.moveFloor=moveFloor;window.moveLayer=moveLayer;window.openPreview=openPreview;
 window.openFloorIconModal=openFloorIconModal;window.openLayerIconModal=openLayerIconModal;window.closeIconPicker=closeIconPicker;window.switchPickerTab=switchPickerTab;window.clearPickerIcon=clearPickerIcon;window.pickPickerEmoji=pickPickerEmoji;window.pickPickerMfd=pickPickerMfd;window.filterPickerMfd=filterPickerMfd;
-window.openFloorEditModal=openFloorEditModal;window.closeFloorEditModal=closeFloorEditModal;window.saveFloorEdit=saveFloorEdit;window.handleFloorEditImage=handleFloorEditImage;
+window.openFloorEditModal=openFloorEditModal;window.closeFloorEditModal=closeFloorEditModal;window.saveFloorEdit=saveFloorEdit;window.handleFloorEditImage=handleFloorEditImage;window.openFloorIconFromEditor=openFloorIconFromEditor;window.openLayerEditModal=openLayerEditModal;window.closeLayerEditModal=closeLayerEditModal;window.saveLayerEdit=saveLayerEdit;window.openLayerIconFromEditor=openLayerIconFromEditor;
 window.openSettingsModal=openSettingsModal;window.closeSettingsModal=closeSettingsModal;window.fillBarFields=fillBarFields;window.saveSettingsModal=saveSettingsModal;window.openBarDisk=openBarDisk;window.openBarMfd=openBarMfd;window.clearBarIcon=clearBarIcon;
 window.openAddDeviceModal=openAddDeviceModal;window.openEditDeviceModal=openEditDeviceModal;window.saveDevice=saveDevice;window.cancelDevice=cancelDevice;window.deleteDevice=deleteDevice;window.onObjTypeChange=onObjTypeChange;window.addExtraIdRow=addExtraIdRow;window.openObjectTreeForExtra=openObjectTreeForExtra;
 window.saveTemplate=saveTemplate;window.applyTemplate=applyTemplate;
