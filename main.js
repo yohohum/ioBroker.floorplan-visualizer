@@ -1984,6 +1984,18 @@ class FloorplanVisualizer extends utils.Adapter {
                 }).on('error', () => res.status(500).send('Proxy error'));
             }
         };
+        // Icon directory listing endpoint (for editor icon picker)
+        app.get('/icons-mfd-png', (req, res) => {
+            if (!self.iconsDir) {
+                return res.status(404).json([]);
+            }
+            try {
+                const files = fs.readdirSync(self.iconsDir);
+                res.json(files.filter(f => f.endsWith('.png')).map(f => f.replace('.png', '')));
+            } catch (e) {
+                res.status(500).json([]);
+            }
+        });
         app.get('/icons-mfd-png/:name', iconHandler);
 
         // Serve uploaded files via /uploads/* and /floorplan-visualizer/*

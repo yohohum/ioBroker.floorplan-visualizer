@@ -73,6 +73,9 @@ function createSandbox() {
                 if (this.onload) this.onload({ target: this });
             };
         },
+        fetch: function () {
+            return new Promise(function () {}); // never resolves, like socketCall('readDir') in test env
+        },
         Array,
         Object,
         Function,
