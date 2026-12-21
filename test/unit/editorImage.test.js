@@ -84,6 +84,9 @@ function createSandbox() {
         Math,
         JSON,
         Error,
+        fetch: function () {
+            return new Promise(function () {}); // never resolves, like socketCall('readDir') in test env
+        },
         console: global.console,
         addEventListener: () => {},
         location: { origin: 'http://localhost:8082', hostname: 'localhost' },
@@ -642,5 +645,42 @@ describe('editor.js - image save & /uploads/ migration', function () {
         assert.strictEqual(floor.image, '', 'image не обновлена при ошибке записи');
         assert.strictEqual(sandbox.__exposed.saveConfigCallCount, 0, 'saveConfig не вызывается при ошибке записи');
         assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла', 'ошибка записи показана пользователю');
+    });
+
+    it('loadMfdIcons: использует порт презентационного сервера (8084 по умолчанию)', function () {
+        const { sandbox } = createSandbox();
+        // fetch never resolves in test env, but we can check the source code
+        const editorSrc = fs.readFileSync(EDITOR_PATH, 'utf8');
+        assert.include(
+            editorSrc,
+            'fetch(\'http://\'+location.hostname+\':\'+presPort+\'/api/iobroker/icons\')',
+            'loadMfdIcons должен использовать fetch с портом презентационного сервера'
+        );
+    });
+
+    it('loadMfdIcons: использует кастомный presentationPort из конфига', function () {
+        const editorSrc = fs.readFileSync(EDITOR_PATH, 'utf8');
+        assert.include(
+            editorSrc,
+            'var presPort=config?.presentationPort||8084;',
+            'loadMfdIcons должен читать presentationPort из конфига'
+        );
+    });
+
+    it('editor.html: версия в шапке соответствует package.json и io-package.json', function () {
+        const editorHtml = fs.readFileSync(path.join(__dirname, '..', '..', 'www', 'editor.html'), 'utf8');
+        const pkg = require('../../package.json');
+        const ioPkg = require('../../io-package.json');
+        const expectedVersion = pkg.version;
+        assert.strictEqual(ioPkg.common.version, expectedVersion, 'io-package.json common.version должен совпадать с package.json');
+        assert.include(editorHtml, '<title>Редактор v' + expectedVersion + '</title>', 'title должен содержать актуальную версию');
+        assert.include(editorHtml, '<span class="ver">v' + expectedVersion + '</span>', 'шапка редактора должна содержать актуальную версию');
+    });
+
+    it('MFD-иконки: mfdBaseUrl использует Web Adapter маршрут (не презентационный сервер)', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.iconHtml({ kind: 'mfd', value: 'light' }, '32px');
+        assert.include(html, '/icons-mfd-png/light.png', 'MFD-иконка использует относительный URL Web Adapter');
+        assert.notInclude(html, '8084', 'MFD-иконка не ссылается на порт презентационного сервера');
     });
 });

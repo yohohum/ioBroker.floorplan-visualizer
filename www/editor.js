@@ -1058,7 +1058,8 @@ function openDiskForSlot(k){iconOpId++;slotTarget=k;$('diskIconInput').click();}
 function openMfdPalette(){CACHE_BUSTER='?v='+Date.now();$('mfdModal').classList.add('active');sv('mfdSearch','');if(!allMfdIcons)loadMfdIcons();else renderMfdPalette(allMfdIcons);}
 function closeMfdModal(){$('mfdModal').classList.remove('active');}
 function loadMfdIcons(){
-fetch('/api/iobroker/icons').then(function(r){
+var presPort=config?.presentationPort||8084;
+fetch('http://'+location.hostname+':'+presPort+'/api/iobroker/icons').then(function(r){
 return r.json();
 }).then(function(data){
 var icons=(data&&data.icons)||[];
