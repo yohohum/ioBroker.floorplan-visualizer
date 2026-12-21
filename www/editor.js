@@ -658,10 +658,10 @@ function renderFloorTabs(){
 var c=$('fte');var h='';
 var fs=floorBarSettings();
 var ta=fs.textAlign||'left';
-h+='<span class="ftc-label">Этажи:</span>';
+h+='<strong>Этажи:</strong>';
 for(var i=0;i<config.floors.length;i++){var f=config.floors[i];
-h+='<div class="fte'+(f.id===currentFloorId?' active':'')+'" onclick="selectFloor(\''+jsHtmlSafe(f.id)+'\')" style="text-align:'+ta+'">';
-h+='<span class="btn-ic">'+iconHtml(f.icon,'16px')+'</span>';
+h+='<div class="lc'+(f.id===currentFloorId?' active':'')+'" onclick="selectFloor(\''+jsHtmlSafe(f.id)+'\')" style="text-align:'+ta+'">';
+h+='<span class="btn-ic">'+iconHtml(f.icon,'14px')+'</span>';
 h+='<span class="btn-label" style="text-align:'+ta+'">'+esc(f.name)+'</span>';
 h+='<button class="act" onclick="event.stopPropagation();openFloorEditModal('+i+')" title="Редактировать этаж">✏️</button>';
 h+='<button class="act" onclick="event.stopPropagation();moveFloor('+i+',-1)" title="Переместить вперед">↑</button>';
