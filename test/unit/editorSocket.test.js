@@ -104,6 +104,7 @@ loadConfig = function() {
 };
 window.__exposed = {
     socketCall: socketCall,
+    socketWriteFile64: socketWriteFile64,
     connectSocket: connectSocket,
     checkAuth: checkAuth,
     initAutoAuth: initAutoAuth,
@@ -230,22 +231,149 @@ describe('editor.js - socketCall() behavior', function () {
         await p;
     });
 
-    it('passes three and more arguments in order', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+    it('socketWriteFile64: вызывает sendTo с правильными аргументами', async function () {
+        const { sandbox, socket, emits } = createSandbox();
         const conn = beginConnect(sandbox, socket);
-
-        let captured = null;
-        socket.once('writeFile', (...args) => {
-            captured = args;
-        });
-        const p = sandbox.socketCall('writeFile', 'floorplan-visualizer', 'picker.png', 'base64data');
         conn.auth(true);
 
-        assert.deepStrictEqual(captured.slice(0, 3), ['floorplan-visualizer', 'picker.png', 'base64data']);
-        assert.strictEqual(typeof captured[3], 'function');
-        assert.strictEqual(captured.length, 4); // 3 args + callback last
-        captured[3](null, {});
+        assert.strictEqual(sandbox.__exposed.ready, true, 'сокет должен быть готов после авторизации');
+
+        // Очищаем историю emits перед вызовом тестируемой функции
+        emits.length = 0;
+
+        const p = sandbox.__exposed.socketWriteFile64('floorplan-visualizer', 'test.png', 'base64data');
+
+        // Перехватываем реальный emit, вызванный рабочей функцией
+        assert.strictEqual(emits.length, 1, 'должен быть ровно один emit');
+        assert.strictEqual(emits[0].event, 'sendTo', 'имя события должно быть sendTo');
+        assert.deepStrictEqual(emits[0].args.slice(0, 3), [
+            'floorplan-visualizer.0',
+            'writeFile',
+            { adapterName: 'floorplan-visualizer', fileName: 'test.png', data: 'base64data' }
+        ]);
+        assert.strictEqual(typeof emits[0].args[3], 'function', 'callback должен быть функцией');
+
+        // Успешное завершение
+        emits[0].args[3]({ success: true });
         await p;
+    });
+
+    it('socketWriteFile64: отклоняется при ошибке callback { success: false, error }', async function () {
+        const { sandbox, socket, emits } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        emits.length = 0;
+
+        let sendToArgs = null;
+        socket.once('sendTo', (...args) => {
+            sendToArgs = args;
+        });
+
+        const p = sandbox.__exposed.socketWriteFile64('floorplan-visualizer', 'test.png', 'base64data');
+
+        assert.strictEqual(emits.length, 1);
+        assert.strictEqual(emits[0].event, 'sendTo');
+        assert.strictEqual(sendToArgs[0], 'floorplan-visualizer.0');
+        assert.strictEqual(sendToArgs[1], 'writeFile');
+        assert.deepStrictEqual(sendToArgs[2], {
+            adapterName: 'floorplan-visualizer',
+            fileName: 'test.png',
+            data: 'base64data'
+        });
+        assert.strictEqual(typeof sendToArgs[3], 'function');
+
+        let error = null;
+        sendToArgs[3]({ success: false, error: 'write failed' });
+        try {
+            await p;
+        } catch (e) {
+            error = e;
+        }
+
+        assert.isNotNull(error, 'Promise должен быть отклонён');
+        assert.include(error.message, 'write failed');
+    });
+
+    it('socketWriteFile64: отклоняется при синхронном исключении из socket.emit', async function () {
+        const { sandbox, socket } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const originalEmit = socket.emit;
+        let emitCalled = false;
+        socket.emit = function () {
+            emitCalled = true;
+            throw new Error('emit failed');
+        };
+
+        let error = null;
+        try {
+            await sandbox.__exposed.socketWriteFile64('floorplan-visualizer', 'test.png', 'base64data');
+        } catch (e) {
+            error = e;
+        }
+
+        assert.isTrue(emitCalled, 'socket.emit должен быть вызван');
+        assert.isNotNull(error, 'Promise должен быть отклонён');
+        assert.include(error.message, 'emit failed');
+
+        socket.emit = originalEmit;
+    });
+
+    it('socketWriteFile64: таймаут при отсутствии callback', async function () {
+        const { sandbox, socket, clock, emits } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        emits.length = 0;
+
+        let sendToArgs = null;
+        socket.once('sendTo', (...args) => {
+            sendToArgs = args;
+        });
+
+        const p = sandbox.__exposed.socketWriteFile64('floorplan-visualizer', 'test.png', 'base64data');
+
+        assert.strictEqual(emits.length, 1);
+        assert.strictEqual(emits[0].event, 'sendTo');
+        assert.strictEqual(typeof sendToArgs[3], 'function');
+
+        let error = null;
+        clock.tick(10000);
+        try {
+            await p;
+        } catch (e) {
+            error = e;
+        }
+
+        assert.isNotNull(error, 'Promise должен быть отклонён по таймауту');
+        assert.include(error.message, 'timeout');
+    });
+
+    it('socketWriteFile64: один раз при синхронном callback и исключении в emit', async function () {
+        const { sandbox, socket, emits } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        const originalEmit = socket.emit;
+        let emitCallCount = 0;
+        socket.emit = function (event, ...args) {
+            emitCallCount++;
+            // Вызываем callback синхронно
+            args[args.length - 1]({ success: true });
+            // Затем выбрасываем исключение
+            throw new Error('emit threw after callback');
+        };
+
+        const p = sandbox.__exposed.socketWriteFile64('floorplan-visualizer', 'test.png', 'base64data');
+
+        // Promise должен разрешиться (callback вызван первым), не отклониться (исключение после)
+        await p;
+
+        assert.strictEqual(emitCallCount, 1, 'emit должен быть вызван один раз');
+
+        socket.emit = originalEmit;
     });
 
     it('uses same filename for writeFile and pickerIcon.value', async function () {
@@ -253,7 +381,7 @@ describe('editor.js - socketCall() behavior', function () {
         const conn = beginConnect(sandbox, socket);
 
         let writeFileArgs = null;
-        socket.once('writeFile', (...args) => {
+        socket.once('sendTo', (...args) => {
             writeFileArgs = args;
         });
 
@@ -271,13 +399,14 @@ describe('editor.js - socketCall() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         // Verify socketWriteFile64 was called
-        assert.isNotNull(writeFileArgs, 'writeFile was not called');
-        assert.strictEqual(writeFileArgs[0], 'floorplan-visualizer');
-        assert.match(writeFileArgs[1], /^picker_\d+\.png$/);
+        assert.isNotNull(writeFileArgs, 'sendTo was not called');
+        assert.strictEqual(writeFileArgs[0], 'floorplan-visualizer.0');
+        assert.strictEqual(writeFileArgs[1], 'writeFile');
+        assert.match(writeFileArgs[2].fileName, /^picker_\d+\.png$/);
 
         // Call the callback to resolve the promise
         assert.strictEqual(typeof writeFileArgs[3], 'function');
-        writeFileArgs[3](null, {});
+        writeFileArgs[3]({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -286,7 +415,7 @@ describe('editor.js - socketCall() behavior', function () {
         // Verify pickerIcon.value uses the same fileName
         const pickerIcon = sandbox.__exposed.pickerIcon;
         assert.strictEqual(pickerIcon.kind, 'url');
-        assert.strictEqual(pickerIcon.value, '/floorplan-visualizer/' + writeFileArgs[1]);
+        assert.strictEqual(pickerIcon.value, '/floorplan-visualizer/' + writeFileArgs[2].fileName);
     });
 
     it('pickerFileInput: смена цели во время незавершённой загрузки не применяет иконку к новой цели', async function () {
@@ -304,7 +433,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
@@ -313,7 +442,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.iconTarget = {type:'floor', idx: 1};
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -340,7 +469,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
@@ -350,7 +479,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.openFloorIconModal(1);
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -377,7 +506,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
@@ -394,7 +523,7 @@ describe('editor.js - socketCall() behavior', function () {
         const previewNameBefore = previewName.textContent;
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -427,9 +556,9 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.files = [{}];
         let writeFileCb1 = null;
         let fileName1 = null;
-        socket.once('writeFile', (...args) => {
+        socket.once('sendTo', (...args) => {
             writeFileCb1 = args[3];
-            fileName1 = args[1];
+            fileName1 = args[2].fileName;
         });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
@@ -441,9 +570,9 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.files = [{}];
         let writeFileCb2 = null;
         let fileName2 = null;
-        socket.once('writeFile', (...args) => {
+        socket.once('sendTo', (...args) => {
             writeFileCb2 = args[3];
-            fileName2 = args[1];
+            fileName2 = args[2].fileName;
         });
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -452,8 +581,8 @@ describe('editor.js - socketCall() behavior', function () {
         assert.notStrictEqual(fileName1, fileName2, 'имена двух файлов должны различаться');
 
         // Ответ сокета приходит в обратном порядке: сначала второй (новый), потом первый (старый)
-        writeFileCb2(null, {});
-        writeFileCb1(null, {});
+        writeFileCb2({ success: true });
+        writeFileCb1({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -480,7 +609,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -490,7 +619,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Устаревшая загрузка этажа A завершается с ошибкой
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(new Error('write failed'), {});
+        writeFileCb({ success: false, error: 'write failed' });
 
         await Promise.resolve();
         sinon.restore();
@@ -524,12 +653,12 @@ describe('editor.js - socketCall() behavior', function () {
             fakeEl.files = [{}];
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+            socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
             const changeCb = fakeEl._listeners.change[0];
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -571,7 +700,7 @@ describe('editor.js - socketCall() behavior', function () {
 
             // Регистрируем слушатель ДО вызова change
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+            socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
             const changeCb = fakeEl._listeners.change[0];
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -579,7 +708,7 @@ describe('editor.js - socketCall() behavior', function () {
             sandbox.__exposed.config.floors.splice(0, 1);
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(null, {});
+            writeFileCb({ success: true });
 
             await Promise.resolve();
             sinon.restore();
@@ -616,7 +745,7 @@ describe('editor.js - socketCall() behavior', function () {
 
             // Регистрируем слушатель ДО вызова change
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+            socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
             const changeCb = fakeEl._listeners.change[0];
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -624,7 +753,7 @@ describe('editor.js - socketCall() behavior', function () {
             sandbox.__exposed.config.floors[0].layers.splice(0, 1);
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(null, {});
+            writeFileCb({ success: true });
 
             await Promise.resolve();
             sinon.restore();
@@ -654,9 +783,9 @@ describe('editor.js - socketCall() behavior', function () {
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
         let fileName = null;
-        socket.once('writeFile', (...args) => {
+        socket.once('sendTo', (...args) => {
             writeFileCb = args[3];
-            fileName = args[1];
+            fileName = args[2].fileName;
         });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
@@ -668,7 +797,7 @@ describe('editor.js - socketCall() behavior', function () {
         floors[1] = tmp;
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -699,9 +828,9 @@ describe('editor.js - socketCall() behavior', function () {
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
         let fileName = null;
-        socket.once('writeFile', (...args) => {
+        socket.once('sendTo', (...args) => {
             writeFileCb = args[3];
-            fileName = args[1];
+            fileName = args[2].fileName;
         });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
@@ -713,7 +842,7 @@ describe('editor.js - socketCall() behavior', function () {
         layers[1] = tmp;
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -738,7 +867,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.files = [{}];
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -746,7 +875,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.pickPickerEmoji('💡');
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -770,7 +899,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.files = [{}];
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -778,7 +907,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.pickPickerMfd('light');
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -802,7 +931,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.files = [{}];
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -810,7 +939,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.clearPickerIcon();
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -837,7 +966,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова change
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -846,7 +975,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         assert.strictEqual(typeof writeFileCb, 'function');
         // Завершаем старую загрузку с ошибкой
-        writeFileCb(new Error('write failed'), {});
+        writeFileCb({ success: false, error: 'write failed' });
 
         await Promise.resolve();
         sinon.restore();
@@ -881,7 +1010,7 @@ describe('editor.js - socketCall() behavior', function () {
             fakeEl.files = [{}];
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+            socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
             const changeCb = fakeEl._listeners.change[0];
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -923,7 +1052,7 @@ describe('editor.js - socketCall() behavior', function () {
             fakeEl.files = [{}];
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+            socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
             const changeCb = fakeEl._listeners.change[0];
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -965,7 +1094,7 @@ describe('editor.js - socketCall() behavior', function () {
             fakeEl.files = [{}];
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+            socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
             const changeCb = fakeEl._listeners.change[0];
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1009,7 +1138,7 @@ describe('editor.js - socketCall() behavior', function () {
         };
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1061,7 +1190,7 @@ describe('editor.js - socketCall() behavior', function () {
         };
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1112,7 +1241,7 @@ describe('editor.js - socketCall() behavior', function () {
         };
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1263,7 +1392,7 @@ describe('editor.js - socketCall() behavior', function () {
             sandbox.iconTarget = {type:'floor', idx: 0};
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1272,7 +1401,7 @@ describe('editor.js - socketCall() behavior', function () {
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1297,13 +1426,13 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         sandbox.__exposed.handleImageUpload(fakeEl, 0);
         assert.isFunction(writeFileCb, 'writeFile callback должен быть перехвачен');
 
         // Вызываем callback записи
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         // Сбрасываем микроочередь, чтобы выполнился .then()
         await Promise.resolve();
@@ -1327,7 +1456,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         sandbox.__exposed.handleImageUpload(fakeEl, 0);
         assert.isFunction(writeFileCb, 'writeFile callback должен быть перехвачен');
@@ -1336,7 +1465,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.config.floors.splice(0, 1);
 
         // Вызываем callback записи
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         // Сбрасываем микроочередь
         await Promise.resolve();
@@ -1361,7 +1490,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         // Загрузка для этажа с индексом 1 (floor_b)
         sandbox.__exposed.handleImageUpload(fakeEl, 1);
@@ -1374,7 +1503,7 @@ describe('editor.js - socketCall() behavior', function () {
         floors[1] = tmp;
 
         // Вызываем callback записи после перестановки
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         // Сбрасываем микроочередь, чтобы выполнился .then()
         await Promise.resolve();
@@ -1396,7 +1525,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         // Регистрируем слушатель ДО вызова handleImageUpload
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         sandbox.__exposed.handleImageUpload(fakeEl, 0);
         assert.isFunction(writeFileCb, 'writeFile callback должен быть перехвачен');
@@ -1405,7 +1534,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.config.floors.splice(0, 1);
 
         // Вызываем callback записи
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         // Сбрасываем микроочередь
         await Promise.resolve();
@@ -1425,7 +1554,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         try {
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1434,7 +1563,7 @@ describe('editor.js - socketCall() behavior', function () {
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1463,7 +1592,7 @@ describe('editor.js - socketCall() behavior', function () {
             };
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1472,7 +1601,7 @@ describe('editor.js - socketCall() behavior', function () {
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1505,7 +1634,7 @@ describe('editor.js - socketCall() behavior', function () {
             fakeEl.innerHTML = '';
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1514,7 +1643,7 @@ describe('editor.js - socketCall() behavior', function () {
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1540,7 +1669,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         try {
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1549,7 +1678,7 @@ describe('editor.js - socketCall() behavior', function () {
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             // Flush microtasks (catch handler runs) then restore real timers
             // (sinon fakes setImmediate) and wait for the next event loop
@@ -1579,7 +1708,7 @@ describe('editor.js - socketCall() behavior', function () {
             fakeEl.innerHTML = '';
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1588,7 +1717,7 @@ describe('editor.js - socketCall() behavior', function () {
             changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1614,7 +1743,7 @@ describe('editor.js - socketCall() behavior', function () {
 
         try {
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1624,7 +1753,7 @@ describe('editor.js - socketCall() behavior', function () {
             sandbox.__exposed.handleImageUpload(fakeEl, 0);
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1709,7 +1838,7 @@ describe('editor.js - socketCall() behavior', function () {
             const originalDisplay = fakeEl.style.display;
 
             let writeFileCb = null;
-            socket.once('writeFile', (...args) => {
+            socket.once('sendTo', (...args) => {
                 writeFileCb = args[3];
             });
 
@@ -1717,7 +1846,7 @@ describe('editor.js - socketCall() behavior', function () {
             sandbox.__exposed.handleFloorEditImage(fakeEl);
 
             assert.strictEqual(typeof writeFileCb, 'function');
-            writeFileCb(new Error('write failed'), {});
+            writeFileCb({ success: false, error: 'write failed' });
 
             await Promise.resolve();
             sinon.restore();
@@ -1745,7 +1874,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.style.display = 'none';
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => {
+        socket.once('sendTo', (...args) => {
             writeFileCb = args[3];
         });
 
@@ -1753,7 +1882,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.handleFloorEditImage(fakeEl);
 
         assert.strictEqual(typeof writeFileCb, 'function');
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         // Wait for the .then() callback to execute (may need multiple
         // microtask flushes under sinon fake timers).
@@ -1780,7 +1909,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.src = '/floorplan-visualizer/old_a.png';
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         fakeEl.files = [{}];
         sandbox.__exposed.handleFloorEditImage(fakeEl);
@@ -1790,7 +1919,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.editingFloorIdx = 1;
         fakeEl.src = '/floorplan-visualizer/old_b.png';
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         for (let i = 0; i < 100 && !sandbox.__exposed.config.floors.some(function(f){return f.id==='floor_a'&&/^\/floorplan-visualizer\/floor_\d+_\d+\.png$/.test(f.image);}); i++) {
             await Promise.resolve();
@@ -1815,7 +1944,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.src = '/floorplan-visualizer/old_a.png';
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         fakeEl.files = [{}];
         sandbox.__exposed.handleFloorEditImage(fakeEl);
@@ -1825,7 +1954,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.editingFloorIdx = null;
         fakeEl.src = '';
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         for (let i = 0; i < 100 && !sandbox.__exposed.config.floors.some(function(f){return f.id==='floor_a'&&/^\/floorplan-visualizer\/floor_\d+_\d+\.png$/.test(f.image);}); i++) {
             await Promise.resolve();
@@ -1851,7 +1980,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.src = '/floorplan-visualizer/old_a.png';
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         fakeEl.files = [{}];
         sandbox.__exposed.handleFloorEditImage(fakeEl);
@@ -1862,7 +1991,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.config.floors.splice(0, 1);
         fakeEl.src = '/floorplan-visualizer/old_b.png';
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         for (let i = 0; i < 100 && sandbox.__exposed.config.floors[0].image === ''; i++) {
             await Promise.resolve();
@@ -1888,7 +2017,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.src = '/floorplan-visualizer/old_a.png';
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         fakeEl.files = [{}];
         sandbox.__exposed.handleFloorEditImage(fakeEl);
@@ -1897,7 +2026,7 @@ describe('editor.js - socketCall() behavior', function () {
         // Удаляем этаж X, который шёл перед A — A смещается с индекса 1 на индекс 0
         sandbox.__exposed.config.floors.splice(0, 1);
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         for (let i = 0; i < 100 && !sandbox.__exposed.config.floors.some(function(f){return f.id==='floor_a'&&/^\/floorplan-visualizer\/floor_\d+_\d+\.png$/.test(f.image);}); i++) {
             await Promise.resolve();
@@ -1922,7 +2051,7 @@ describe('editor.js - socketCall() behavior', function () {
         fakeEl.src = '/floorplan-visualizer/old_a.png';
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         fakeEl.files = [{}];
         sandbox.__exposed.handleFloorEditImage(fakeEl);
@@ -1932,7 +2061,7 @@ describe('editor.js - socketCall() behavior', function () {
         sandbox.__exposed.config.floors.splice(0, 1);
         fakeEl.src = '/floorplan-visualizer/old_b.png';
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         for (let i = 0; i < 100 && !sandbox.__exposed.config.floors.some(function(f){return f.id==='floor_a'&&/^\/floorplan-visualizer\/floor_\d+_\d+\.png$/.test(f.image);}); i++) {
             await Promise.resolve();
@@ -2970,7 +3099,7 @@ describe('editor.js - safeUrl() behavior', function () {
         fakeEl.files = [{}];
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -2978,7 +3107,7 @@ describe('editor.js - safeUrl() behavior', function () {
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3031,7 +3160,7 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3041,7 +3170,7 @@ describe('editor.js - safeUrl() behavior', function () {
         sandbox.slotTarget = null;
         sandbox.editingDevice = null;
 
-        writeFileCb(new Error('write failed'), {});
+        writeFileCb({ success: false, error: 'write failed' });
 
         await Promise.resolve();
         sinon.restore();
@@ -3066,7 +3195,7 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3076,7 +3205,7 @@ describe('editor.js - safeUrl() behavior', function () {
         sandbox.iconOpId++;
         sandbox.editingDevice = newDevice;
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3101,7 +3230,7 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3110,7 +3239,7 @@ describe('editor.js - safeUrl() behavior', function () {
         sandbox.iconOpId++;
         sandbox.slotTarget = 'slot_b';
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3162,7 +3291,7 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3171,7 +3300,7 @@ describe('editor.js - safeUrl() behavior', function () {
         sandbox.iconOpId++;
         sandbox.slotTarget = null;
 
-        writeFileCb(new Error('write failed'), {});
+        writeFileCb({ success: false, error: 'write failed' });
 
         await Promise.resolve();
         sinon.restore();
@@ -3195,7 +3324,7 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3204,7 +3333,7 @@ describe('editor.js - safeUrl() behavior', function () {
         sandbox.iconOpId++;
         sandbox.slotTarget = '__bar';
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3237,20 +3366,20 @@ describe('editor.js - safeUrl() behavior', function () {
 
         // Завершаем первую (стaruю) операцию - не должна примениться
         let writeFileCb1 = null;
-        socket.once('writeFile', (...args) => { writeFileCb1 = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb1 = args[3]; });
         capturedReader1.reader.onload({ target: capturedReader1.reader });
         assert.strictEqual(typeof writeFileCb1, 'function');
-        writeFileCb1(null, {});
+        writeFileCb1({ success: true });
 
         await Promise.resolve();
         assert.strictEqual(sandbox.editingDevice.icon.slots['slot_a'], undefined, 'старая операция diskIconInput не должна примениться');
 
         // Завершаем вторую (актуальную) операцию
         let writeFileCb2 = null;
-        socket.once('writeFile', (...args) => { writeFileCb2 = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb2 = args[3]; });
         capturedReader2.reader.onload({ target: capturedReader2.reader });
         assert.strictEqual(typeof writeFileCb2, 'function');
-        writeFileCb2(null, {});
+        writeFileCb2({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3275,12 +3404,12 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3305,12 +3434,12 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3365,12 +3494,12 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
 
-        writeFileCb(new Error('write failed'), {});
+        writeFileCb({ success: false, error: 'write failed' });
 
         await Promise.resolve();
         sinon.restore();
@@ -3455,12 +3584,12 @@ describe('editor.js - safeUrl() behavior', function () {
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
 
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3499,7 +3628,7 @@ describe('editor.js - safeUrl() behavior', function () {
 
         // onload вызывается ДО инвалидации — socketWriteFile64 вызывается, Promise остаётся pending
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3508,7 +3637,7 @@ describe('editor.js - safeUrl() behavior', function () {
         sandbox.__exposed.openBarMfd();
 
         // Разрешаем ранее созданный Promise ПОСЛЕ инвалидации
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();
@@ -3536,7 +3665,7 @@ describe('editor.js - safeUrl() behavior', function () {
 
         // onload вызывается ДО инвалидации — socketWriteFile64 вызывается, Promise остаётся pending
         let writeFileCb = null;
-        socket.once('writeFile', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
 
         capturedReader.reader.onload({ target: capturedReader.reader });
         assert.strictEqual(typeof writeFileCb, 'function');
@@ -3546,7 +3675,7 @@ describe('editor.js - safeUrl() behavior', function () {
         assert.strictEqual(sandbox.barIcon, null, 'barIcon должен быть очищен');
 
         // Разрешаем ранее созданный Promise ПОСЛЕ инвалидации
-        writeFileCb(null, {});
+        writeFileCb({ success: true });
 
         await Promise.resolve();
         sinon.restore();

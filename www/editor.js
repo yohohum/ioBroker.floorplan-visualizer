@@ -301,10 +301,44 @@ async function socketReadFile64(adapter, fileName) {
 }
 
 async function socketWriteFile64(adapter, fileName, data) {
-    // VIS-2 pattern: writeFile is used for base64 string data;
-    // writeFile64 is only for binary data (VIS-2 converts to base64 string first).
-    // All callers pass base64 string data, so writeFile is the correct event.
-    return await socketCall('writeFile', adapter, fileName, data);
+    // Web Adapter 9.1.12 does not handle Socket.IO 'writeFile' event.
+    // Route through 'sendTo' to floorplan-visualizer.0's onMessage(),
+    // which calls writeFileAsync('floorplan-visualizer', fileName, Buffer.from(data,'base64')).
+    // sendTo signature: socket.emit('sendTo', adapterInstance, command, message, callback)
+    // callback receives { success: true } or { success: false, error: '...' } as single argument.
+    if (!socketReady || !socket) {
+        return Promise.reject(new Error('Socket not connected'));
+    }
+    return new Promise(function(resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function() {
+            if (settled) return;
+            settled = true;
+            reject(new Error('Socket request timeout: sendTo/writeFile'));
+        }, 10000);
+        try {
+            socket.emit('sendTo', adapter + '.0', 'writeFile', {
+                adapterName: adapter,
+                fileName: fileName,
+                data: data
+            }, function(result) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (result && result.success === true) {
+                    resolve(result);
+                } else {
+                    var msg = result && (result.error || result.message) || (typeof result === 'string' ? result : 'writeFile failed');
+                    reject(new Error(msg));
+                }
+            });
+        } catch (e) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(e);
+        }
+    });
 }
 
 async function socketReadDir(adapter, dirName) {
@@ -824,7 +858,7 @@ lockEl.remove();
 });
 }
 function collectStates(){var ids=[];var cur=getCurrentFloor();if(!cur)return ids;(cur.floor.layers||[]).forEach(function(l){(l.devices||[]).forEach(function(d){(d.stateIds||[]).forEach(function(s){if(s&&ids.indexOf(s)<0)ids.push(s);});});});return ids;}
-function startLive(){stopLive();pollLive();checkLocks();liveTimer=setInterval(function(){pollLive();checkLocks();},2000);socketCall('subscribe','messagebox',function(){});}
+function startLive(){stopLive();pollLive();checkLocks();liveTimer=setInterval(function(){pollLive();checkLocks();},2000);}
 function stopLive(){if(liveTimer){clearInterval(liveTimer);liveTimer=null;}}
 function pollLive(){
 var changed=false;
