@@ -374,6 +374,15 @@ config.floors.forEach(function(f){
 if(!Array.isArray(f.guides))f.guides=[];
 });
 }
+function migrateImageUrls(){
+if(!config||!Array.isArray(config.floors))return;
+config.floors.forEach(function(f){
+if(typeof f.image==='string'&&/^\/uploads\/[A-Za-z0-9._-]+$/i.test(f.image)){
+var fileName=f.image.slice('/uploads/'.length);
+f.image='/floorplan-visualizer/'+fileName;
+}
+});
+}
 function normalizeType(t){if(t==='value_read'||t==='value_write'||t==='value')return'value';if(t==='list')return'switch';return t||'switch';}
 function isValue(t){return t==='value';}
 function iconStates(){return isValue(gv('deviceObjType'))?[{k:'min',l:'Тревога мин'},{k:'norm',l:'Норма'},{k:'max',l:'Тревога макс'}]:[{k:'on',l:'Вкл'},{k:'off',l:'Выкл'}];}
@@ -390,6 +399,7 @@ function loadConfig(){
     socketCall('getState', 'floorplan-visualizer.0.config').then(function(state){
         config = state && state.val ? JSON.parse(state.val) : {floors:[]};
         ensureConfig();
+        migrateImageUrls();
         applyScreenBg();
         if(!currentFloorId && config.floors[0]) currentFloorId = config.floors[0].id;
         renderFloorWorkspace();
@@ -702,6 +712,9 @@ var img=$('floorEditPreview');
 img.src='/floorplan-visualizer/'+fileName+CACHE_BUSTER;
 img.style.display='block';
 }
+saveConfig(function(){
+renderFloorWorkspace();
+});
 }).catch(function(){showDebug('Ошибка сохранения файла');});
 };
 reader.readAsDataURL(file);
