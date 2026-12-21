@@ -1058,10 +1058,12 @@ function openDiskForSlot(k){iconOpId++;slotTarget=k;$('diskIconInput').click();}
 function openMfdPalette(){CACHE_BUSTER='?v='+Date.now();$('mfdModal').classList.add('active');sv('mfdSearch','');if(!allMfdIcons)loadMfdIcons();else renderMfdPalette(allMfdIcons);}
 function closeMfdModal(){$('mfdModal').classList.remove('active');}
 function loadMfdIcons(){
-socketCall('sendTo','floorplan-visualizer.0','listMfdIcons',{}).then(function(res){
-var icons=(res&&res.icons)||[];
+fetch('/api/iobroker/icons').then(function(r){
+return r.json();
+}).then(function(data){
+var icons=(data&&data.icons)||[];
 allMfdIcons=icons;
-mfdBaseUrl='/icons-mfd-png/';
+mfdBaseUrl=data&&data.baseUrl?data.baseUrl:'/icons-mfd-png/';
 renderMfdPalette(allMfdIcons);
 }).catch(function(){
 allMfdIcons=[];

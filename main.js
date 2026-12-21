@@ -2015,6 +2015,20 @@ class FloorplanVisualizer extends utils.Adapter {
                 res.status(500).json([]);
             }
         });
+        // MFD icons catalog endpoint (Release 1 compatible)
+        app.get('/api/iobroker/icons', (req, res) => {
+            if (!self.iconsDir) {
+                return res.json({ icons: [], count: 0, baseUrl: '/icons-mfd-png/' });
+            }
+            try {
+                const files = fs.readdirSync(self.iconsDir);
+                const icons = files.filter(f => f.endsWith('.png')).map(f => f.replace('.png', ''));
+                res.json({ icons: icons, count: icons.length, baseUrl: '/icons-mfd-png/' });
+            } catch (e) {
+                self.log.debug(`api/iobroker/icons: cannot read ${self.iconsDir}: ${e.message}`);
+                res.json({ icons: [], count: 0, baseUrl: '/icons-mfd-png/' });
+            }
+        });
         app.get('/icons-mfd-png/:name', iconHandler);
 
         // Serve uploaded files via /uploads/* and /floorplan-visualizer/*

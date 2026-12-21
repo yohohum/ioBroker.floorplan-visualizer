@@ -83,6 +83,9 @@ function createSandbox() {
         Math,
         JSON,
         Error,
+        fetch: function () {
+            return new Promise(function () {}); // never resolves, like socketCall('readDir') in test env
+        },
         console: global.console,
         addEventListener: () => {},
         location: { origin: 'http://localhost:8082', hostname: 'localhost' },
