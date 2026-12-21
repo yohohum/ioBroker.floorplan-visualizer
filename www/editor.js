@@ -33,6 +33,7 @@ return false;}
 function safeColor(value,def){return typeof value==='string'&&isValidCssColor(value)?value:def;}
 function coordDef(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v:50;}
 function safeUrl(value){if(typeof value!=='string')return'';if(/^\/uploads\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/floorplan-visualizer\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/icons-mfd-png\/[A-Za-z0-9._-]+\.png$/i.test(value))return value;return'';}
+function imageUrl(url){if(!url)return'';var presPort=config?.presentationPort||8084;return'http://'+location.hostname+':'+presPort+url;}
 function safeMfdName(value){if(typeof value!=='string')return'';if(/^[A-Za-z0-9._-]+$/.test(value))return value;return'';}
 function jsHtmlSafe(s){var js=String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,'\\n').replace(/\r/g,'\\r');return js.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split(',');}
@@ -763,7 +764,7 @@ var imgUrl=safeUrl(floor.image);
 var h='<div class="ftb"><strong>Слои:</strong><div class="ls">'+chips+'<button class="md-btn tonal small" onclick="addLayer('+fIdx+')">+ Слой</button></div><span class="spacer"></span><button class="md-btn filled small" onclick="openAddDeviceModal('+fIdx+')">+ Объект</button></div>';
 var sm=scaleMode();
 var safePlanBg=safeColor(planBg(),'#2a2f36');
-if(floor.image)h+='<div class="pea scale-'+sm+'" id="pea" style="background:'+safePlanBg+';border-radius:'+backdropRadius()+'px" onclick="handlePlanClick(event)" oncontextmenu="handlePlanContextMenu(event)"><div class="plan-inner" id="planInner" style="border-radius:'+backdropRadius()+'px"><img src="'+imgUrl+CACHE_BUSTER+'" id="peaImg"></div></div>';
+if(floor.image)h+='<div class="pea scale-'+sm+'" id="pea" style="background:'+safePlanBg+';border-radius:'+backdropRadius()+'px" onclick="handlePlanClick(event)" oncontextmenu="handlePlanContextMenu(event)"><div class="plan-inner" id="planInner" style="border-radius:'+backdropRadius()+'px"><img src="'+imageUrl(imgUrl)+CACHE_BUSTER+'" id="peaImg"></div></div>';
 else h+='<div class="pea scale-'+sm+'" style="background:'+safePlanBg+';border-radius:'+backdropRadius()+'px"><div class="pempty">🖼️ Загрузите план</div></div>';
 w.innerHTML=h;
 lastRenderedFloorId=floor.id;

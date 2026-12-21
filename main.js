@@ -389,10 +389,26 @@ class FloorplanVisualizer extends utils.Adapter {
         const msg = obj && obj.message;
         if (obj.command === 'writeFile') {
             try {
-                const adapterName = msg && msg.adapterName || this.namespace;
                 const fileName = msg && msg.fileName;
                 const data = msg && msg.data ? Buffer.from(msg.data, 'base64') : Buffer.alloc(0);
-                await this.writeFileAsync(adapterName, fileName, data);
+                // writeFileAsync calls validateMetaObject(adapterName) which looks up
+                // cfg.o.<adapterName> in Redis. For plain adapter names (e.g. 'floorplan-visualizer')
+                // this key does not exist (adapter objects live at
+                // cfg.o.system.adapter.<name>.<instance>), so validateMetaObject always throws
+                // and the file is never written. Bypass it by storing the file as an object
+                // directly via setObjectAsync.
+                const objId = `system.adapter.${this.namespace}.files.${fileName}`;
+                const contentType = msg && msg.contentType || 'application/octet-stream';
+                await this.setObjectAsync(objId, {
+                    type: 'file',
+                    common: {
+                        name: fileName,
+                        mimeType: contentType,
+                    },
+                    native: {
+                        data: data.toString('base64'),
+                    },
+                });
                 this.sendTo(obj.from, obj.command, { success: true }, obj.callback);
             } catch (e) {
                 this.log.error(`Message handler error for command writeFile: ${e.message}`);
@@ -402,8 +418,9 @@ class FloorplanVisualizer extends utils.Adapter {
         }
         if (obj.command === 'deleteFile') {
             try {
-                const adapterName = msg && msg.adapterName || this.namespace;
-                await this.unlinkAsync(adapterName, msg && msg.fileName);
+                const fileName = msg && msg.fileName;
+                const objId = `system.adapter.${this.namespace}.files.${fileName}`;
+                await this.delObjectAsync(objId);
                 this.sendTo(obj.from, obj.command, { success: true }, obj.callback);
             } catch (e) {
                 this.log.error(`Message handler error for command deleteFile: ${e.message}`);
@@ -1984,11 +2001,11 @@ class FloorplanVisualizer extends utils.Adapter {
         };
         app.get('/icons-mfd-png/:name', iconHandler);
 
-        // Serve uploaded files from ioBroker FileDB via /uploads/* and /floorplan-visualizer/*
-        // Files are stored in ioBroker's FileDB under system.adapter.<adapter>.0.files/*
-        // via socketWriteFile64() / writeFileAsync(). We read them via the official
-        // readFileAsync() FileDB API (not via getStateAsync()). No filesystem access
-        // is performed; all file I/O goes through the ioBroker API.
+        // Serve uploaded files via /uploads/* and /floorplan-visualizer/*
+        // Files are stored as objects under system.adapter.<namespace>.files/<name>
+        // via onMessage() writeFile -> setObjectAsync(). We read them via getObjectAsync().
+        // As a fallback we also try the legacy FileDB readFileAsync() for files that
+        // may still reside in FileDB from older adapter versions.
         async function serveFileFromFileDB(req, res) {
             // Extract relative path from URL path
             let relative = req.path.replace(/^\/+/, '');
@@ -2010,16 +2027,29 @@ class FloorplanVisualizer extends utils.Adapter {
                 return res.status(404).send('Not found');
             }
 
-            // Read file from ioBroker FileDB
+            // Read file: try objects DB first (current storage), then FileDB (legacy)
             let file;
             let contentType;
+            const objId = `system.adapter.${self.namespace}.files.${relative}`;
             try {
-                const result = await self.readFileAsync('floorplan-visualizer', relative);
-                file = result && result.file;
-                contentType = result && result.mimeType;
+                const obj = await self.getObjectAsync(objId);
+                if (obj && obj.native && obj.native.data) {
+                    file = Buffer.from(obj.native.data, 'base64');
+                    contentType = obj.common && obj.common.mimeType;
+                }
             } catch (e) {
-                self.log.debug(`File read error for ${relative}: ${e.message}`);
-                return res.status(404).send('Not found');
+                self.log.debug(`Object read error for ${relative}: ${e.message}`);
+            }
+            // Fallback to legacy FileDB readFileAsync for backward compatibility
+            if (!file || file.length === 0) {
+                try {
+                    const result = await self.readFileAsync('floorplan-visualizer', relative);
+                    file = result && result.file;
+                    contentType = result && result.mimeType;
+                } catch (e) {
+                    self.log.debug(`File read error for ${relative}: ${e.message}`);
+                    return res.status(404).send('Not found');
+                }
             }
             if (!file || file.length === 0) {
                 return res.status(404).send('Not found');

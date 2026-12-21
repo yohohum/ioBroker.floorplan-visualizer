@@ -86,7 +86,7 @@ function createSandbox() {
         Error,
         console: global.console,
         addEventListener: () => {},
-        location: { origin: 'http://localhost:8082' },
+        location: { origin: 'http://localhost:8082', hostname: 'localhost' },
     };
     sandbox.window = sandbox;
     sandbox.window.socketUrl = 'http://localhost:8082';
@@ -141,6 +141,7 @@ function createSandbox() {
         ensureConfig: ensureConfig,
         showDebug: showDebug,
         safeUrl: safeUrl,
+        imageUrl: imageUrl,
         handleImageUpload: handleImageUpload,
         handleFloorEditImage: handleFloorEditImage,
         openFloorEditModal: openFloorEditModal,
@@ -488,5 +489,38 @@ describe('editor.js - image save & /uploads/ migration', function () {
         assert.strictEqual(sandbox.__exposed.safeUrl('/uploads/floor_0_123.png'), '/uploads/floor_0_123.png');
         assert.strictEqual(sandbox.__exposed.safeUrl('/floorplan-visualizer/floor_0_123.png'), '/floorplan-visualizer/floor_0_123.png');
         assert.strictEqual(sandbox.__exposed.safeUrl('/other/x.png'), '');
+    });
+
+    it('imageUrl: converts /floorplan-visualizer/ URL to absolute presentation server URL', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(
+            sandbox.__exposed.imageUrl('/floorplan-visualizer/floor_0_123.png'),
+            'http://localhost:8084/floorplan-visualizer/floor_0_123.png',
+        );
+    });
+
+    it('imageUrl: converts /uploads/ legacy URL to absolute presentation server URL', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(
+            sandbox.__exposed.imageUrl('/uploads/floor_0_123.png'),
+            'http://localhost:8084/uploads/floor_0_123.png',
+        );
+    });
+
+    it('imageUrl: returns empty string for empty input', function () {
+        const { sandbox } = createSandbox();
+        assert.strictEqual(sandbox.__exposed.imageUrl(''), '');
+        assert.strictEqual(sandbox.__exposed.imageUrl(null), '');
+        assert.strictEqual(sandbox.__exposed.imageUrl(undefined), '');
+    });
+
+    it('imageUrl: uses custom presentationPort from config', function () {
+        const { sandbox } = createSandbox();
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.presentationPort = 9999;
+        assert.strictEqual(
+            sandbox.__exposed.imageUrl('/floorplan-visualizer/floor_0_123.png'),
+            'http://localhost:9999/floorplan-visualizer/floor_0_123.png',
+        );
     });
 });
