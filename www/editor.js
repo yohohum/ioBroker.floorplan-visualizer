@@ -555,7 +555,6 @@ function mv(ev){
 var p;
 if(type==='h'){p=(ev.clientY-peaRect.top-planTop)/planHeight*100;}
 else{p=(ev.clientX-peaRect.left-planLeft)/planWidth*100;}
-p=Math.max(0,Math.min(100,p));
 p=Math.round(p*10)/10;
 guide.position=p;
 if(type==='h')el.style.top=p+'%';
@@ -1059,15 +1058,14 @@ function openDiskForSlot(k){iconOpId++;slotTarget=k;$('diskIconInput').click();}
 function openMfdPalette(){CACHE_BUSTER='?v='+Date.now();$('mfdModal').classList.add('active');sv('mfdSearch','');if(!allMfdIcons)loadMfdIcons();else renderMfdPalette(allMfdIcons);}
 function closeMfdModal(){$('mfdModal').classList.remove('active');}
 function loadMfdIcons(){
-fetch('/icons-mfd-png').then(function(r){
-return r.json();
-}).then(function(icons){
-allMfdIcons = icons || [];
-mfdBaseUrl = '/icons-mfd-png/';
+socketCall('sendTo','floorplan-visualizer.0','listMfdIcons',{}).then(function(res){
+var icons=(res&&res.icons)||[];
+allMfdIcons=icons;
+mfdBaseUrl='/icons-mfd-png/';
 renderMfdPalette(allMfdIcons);
 }).catch(function(){
-allMfdIcons = [];
-mfdBaseUrl = '/icons-mfd-png/';
+allMfdIcons=[];
+mfdBaseUrl='/icons-mfd-png/';
 renderMfdPalette([]);
 });
 }

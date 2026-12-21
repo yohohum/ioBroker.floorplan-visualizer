@@ -413,6 +413,25 @@ class FloorplanVisualizer extends utils.Adapter {
             }
             return;
         }
+        if (obj.command === 'listMfdIcons') {
+            try {
+                let icons = [];
+                if (self.iconsDir) {
+                    try {
+                        icons = fs.readdirSync(self.iconsDir)
+                            .filter(f => f.endsWith('.png'))
+                            .map(f => f.replace('.png', ''));
+                    } catch (e) {
+                        self.log.debug(`listMfdIcons: cannot read ${self.iconsDir}: ${e.message}`);
+                    }
+                }
+                this.sendTo(obj.from, obj.command, { success: true, icons: icons }, obj.callback);
+            } catch (e) {
+                this.log.error(`Message handler error for command listMfdIcons: ${e.message}`);
+                this.sendTo(obj.from, obj.command, { success: false, error: e.message }, obj.callback);
+            }
+            return;
+        }
         this.sendTo(obj.from, obj.command, { success: false, error: 'command not handled' }, obj.callback);
     }
 
