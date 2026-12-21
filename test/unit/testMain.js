@@ -163,6 +163,41 @@ describe('Main module syntax', function () {
         assert.include(content, 'buildPresentationApp', 'main.js should use buildPresentationApp');
         assert.notInclude(content, 'buildAdminApp', 'main.js should not use buildAdminApp');
     });
+
+    it('main.js writeFile should use official writeFileAsync with this.namespace', function () {
+        const content = fs.readFileSync(mainPath, 'utf8');
+        assert.include(content, 'writeFileAsync(this.namespace', 'writeFileAsync should be called with this.namespace');
+        assert.notInclude(content, 'setObjectAsync', 'main.js should not use setObjectAsync for file storage');
+    });
+
+    it('main.js deleteFile should use official unlinkAsync with this.namespace', function () {
+        const content = fs.readFileSync(mainPath, 'utf8');
+        assert.include(content, 'unlinkAsync(this.namespace', 'unlinkAsync should be called with this.namespace');
+        assert.notInclude(content, 'delObjectAsync', 'main.js should not use delObjectAsync for file deletion');
+    });
+
+    it('main.js serveFileFromFileDB should use official readFileAsync with self.namespace', function () {
+        const content = fs.readFileSync(mainPath, 'utf8');
+        assert.include(content, 'readFileAsync(self.namespace', 'readFileAsync should be called with self.namespace');
+    });
+
+    it('main.js onMessage should not reference msg.adapterName for FileDB namespace', function () {
+        const content = fs.readFileSync(mainPath, 'utf8');
+        assert.notMatch(content, /writeFileAsync\(msg/, 'writeFileAsync should not be called with msg.adapterName');
+        assert.notMatch(content, /writeFileAsync\(adapterName/, 'writeFileAsync should not be called with adapterName variable');
+    });
+
+    it('main.js should not store files as Base64 in Objects DB', function () {
+        const content = fs.readFileSync(mainPath, 'utf8');
+        assert.notInclude(content, 'native: { data: data.toString(', 'files should not be stored as Base64 in Objects DB native data');
+        assert.notInclude(content, 'setObjectAsync', 'main.js should not use setObjectAsync for file storage');
+        assert.notInclude(content, 'delObjectAsync', 'main.js should not use delObjectAsync for file deletion');
+    });
+
+    it('main.js serveFileFromFileDB should not use getObjectAsync for file reading', function () {
+        const content = fs.readFileSync(mainPath, 'utf8');
+        assert.notMatch(content, /getObjectAsync\(.*files\./, 'getObjectAsync should not be used to read files from Objects DB');
+    });
 });
 
 describe('Editor HTML', function () {
