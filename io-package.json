@@ -150,5 +150,16 @@
   "protectedNative": [],
   "encryptedNative": [],
   "objects": [],
+  "instanceObjects": [
+    {
+      "_id": "",
+      "type": "meta",
+      "common": {
+        "name": "Files of Floor Plan Visualizer",
+        "type": "meta.user"
+      },
+      "native": {}
+    }
+  ],
   "states": []
 }

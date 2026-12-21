@@ -56,6 +56,20 @@ describe('Configuration validation', function () {
     it('should have messagebox enabled', function () {
         assert.isTrue(ioPackage.common.messagebox, 'common.messagebox should be true');
     });
+
+    it('should have instanceObjects at top level for FileDB meta object', function () {
+        assert.isArray(ioPackage.instanceObjects, 'io-package.json should have instanceObjects array');
+        assert.isTrue(ioPackage.instanceObjects.length > 0, 'instanceObjects should not be empty');
+    });
+
+    it('instanceObjects should declare a meta object for the adapter instance', function () {
+        const metaObj = ioPackage.instanceObjects[0];
+        assert.strictEqual(metaObj._id, '', 'instanceObjects _id should be empty (refers to the instance itself)');
+        assert.strictEqual(metaObj.type, 'meta', 'instanceObjects type should be meta');
+        assert.property(metaObj.common, 'name', 'meta object should have common.name');
+        assert.strictEqual(metaObj.common.type, 'meta.user', 'meta object common.type should be meta.user');
+        assert.property(metaObj, 'native', 'meta object should have native');
+    });
 });
 
 describe('package.json validation', function () {
