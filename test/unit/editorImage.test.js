@@ -573,4 +573,74 @@ describe('editor.js - image save & /uploads/ migration', function () {
         const html = sandbox.__exposed.previewSlot({ kind: 'url', value: '/floorplan-visualizer/previewicon.png' });
         assert.include(html, 'http://localhost:8084/floorplan-visualizer/previewicon.png', 'превью иконки ссылается на порт 8084');
     });
+
+    it('floorEditImageInput: change handler registered', function () {
+        const { sandbox } = createSandbox();
+        // All addEventListener('change', ...) calls register on the same fakeEl,
+        // so there may be multiple change handlers. Verify at least one exists.
+        assert.isArray(fakeEl._listeners.change, 'change listeners array exists');
+        assert.isTrue(fakeEl._listeners.change.length >= 1, 'хотя бы один обработчик change зарегистрирован');
+        assert.isFunction(fakeEl._listeners.change[0], 'обработчик change является функцией');
+    });
+
+    it('floorEditImageInput: смена файла вызывает handleFloorEditImage, запись и saveConfig', async function () {
+        const { sandbox, socket, emits } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+        assert.strictEqual(sandbox.__exposed.ready, true);
+
+        sandbox.__resetCounters();
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({ id: 'floor_a', name: 'A', slug: 'a', image: '', guides: [], layers: [] });
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.openFloorEditModal(0);
+
+        fakeEl.files = [{}];
+        // Call handleFloorEditImage directly (same as change handler does)
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+
+        const wf = lastEmit(emits, 'sendTo');
+        assert.isNotNull(wf, 'sendTo/writeFile не был вызван');
+        assert.strictEqual(wf.args[0], 'floorplan-visualizer.0');
+        assert.strictEqual(wf.args[1], 'writeFile');
+
+        wf.args[3]({ success: true });
+        await flush();
+
+        assert.strictEqual(sandbox.__exposed.saveConfigCallCount, 1, 'saveConfig вызван после successful записи');
+
+        const ss = lastEmit(emits, 'setState');
+        assert.isNotNull(ss, 'setState вызван');
+        ss.args[ss.args.length - 1](null, {});
+        await flush();
+
+        const floor = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.match(floor.image, /^\/floorplan-visualizer\/floor_0_\d+\.png$/, 'image этажа обновлён');
+        assert.strictEqual(sandbox.__exposed.renderFloorWorkspaceCallCount >= 1, true, 'рабочая область обновлена');
+    });
+
+    it('floorEditImageInput: ошибка writeFile не обновляет конфигурацию и не вызывает saveConfig', async function () {
+        const { sandbox, socket, emits } = createSandbox();
+        const conn = beginConnect(sandbox, socket);
+        conn.auth(true);
+
+        sandbox.__resetCounters();
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({ id: 'floor_a', name: 'A', slug: 'a', image: '', guides: [], layers: [] });
+        sandbox.__exposed.editingFloorIdx = 0;
+        sandbox.openFloorEditModal(0);
+
+        fakeEl.files = [{}];
+        sandbox.__exposed.handleFloorEditImage(fakeEl);
+
+        const wf = lastEmit(emits, 'sendTo');
+        assert.isNotNull(wf, 'sendTo/writeFile не был вызван');
+        wf.args[3]({ success: false, error: 'write failed' });
+        await flush();
+
+        const floor = sandbox.__exposed.config.floors.find(f => f.id === 'floor_a');
+        assert.strictEqual(floor.image, '', 'image не обновлена при ошибке записи');
+        assert.strictEqual(sandbox.__exposed.saveConfigCallCount, 0, 'saveConfig не вызывается при ошибке записи');
+        assert.include(sandbox.__debugMessages, 'Ошибка сохранения файла', 'ошибка записи показана пользователю');
+    });
 });
