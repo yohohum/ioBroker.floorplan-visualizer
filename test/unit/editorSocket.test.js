@@ -85,7 +85,7 @@ function createSandbox() {
         Error,
         console: global.console,
         addEventListener: () => {},
-        location: { origin: 'http://localhost:8082' },
+        location: { origin: 'http://localhost:8082', hostname: 'localhost' },
     };
     sandbox.window = sandbox;
     sandbox.window.socketUrl = 'http://localhost:8082';
@@ -1891,7 +1891,7 @@ describe('editor.js - socketCall() behavior', function () {
         }
 
         assert.match(sandbox.__exposed.config.floors[0].image, /^\/floorplan-visualizer\/floor_0_\d+\.png$/, 'config.floors[0].image должен быть обновлён после успешной загрузки');
-        assert.match(fakeEl.src, /^\/floorplan-visualizer\/floor_0_\d+\.png\?v=\d+$/, 'floorEditPreview.src должен быть обновлён после успешной загрузки');
+        assert.match(fakeEl.src, /^http:\/\/localhost:8084\/floorplan-visualizer\/floor_0_\d+\.png\?v=\d+$/, 'floorEditPreview.src должен быть обновлён после успешной загрузки');
         assert.strictEqual(fakeEl.style.display, 'block', 'видимость предпросмотра должна быть block после успешной загрузки');
     });
 

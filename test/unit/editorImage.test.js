@@ -142,6 +142,10 @@ function createSandbox() {
         showDebug: showDebug,
         safeUrl: safeUrl,
         imageUrl: imageUrl,
+        iconHtml: iconHtml,
+        barIconHtml: barIconHtml,
+        slotHtml: slotHtml,
+        previewSlot: previewSlot,
         handleImageUpload: handleImageUpload,
         handleFloorEditImage: handleFloorEditImage,
         openFloorEditModal: openFloorEditModal,
@@ -522,5 +526,51 @@ describe('editor.js - image save & /uploads/ migration', function () {
             sandbox.__exposed.imageUrl('/floorplan-visualizer/floor_0_123.png'),
             'http://localhost:9999/floorplan-visualizer/floor_0_123.png',
         );
+    });
+
+    it('openFloorEditModal: превью этажа использует порт 8084 через imageUrl', function () {
+        const { sandbox } = createSandbox();
+        sandbox.__exposed.ensureConfig();
+        sandbox.__exposed.config.floors.push({ id: 'floor_a', name: 'A', slug: 'a', image: '/floorplan-visualizer/floor_0_123.png', guides: [], layers: [] });
+        fakeEl.src = '';
+        sandbox.__exposed.openFloorEditModal(0);
+        assert.strictEqual(fakeEl.src.indexOf('http://localhost:8084/floorplan-visualizer/floor_0_123.png?v='), 0, 'превью этажа использует URL презентационного сервера');
+    });
+
+    it('iconHtml: пользовательская иконка kind:url использует порт 8084', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.iconHtml({ kind: 'url', value: '/floorplan-visualizer/myicon.png' }, '32px');
+        assert.include(html, 'http://localhost:8084/floorplan-visualizer/myicon.png', 'пользовательская иконка ссылается на порт 8084');
+    });
+
+    it('iconHtml: встроенная MFD-иконка не изменяет свой URL', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.iconHtml({ kind: 'mfd', value: 'light' }, '32px');
+        assert.include(html, '/icons-mfd-png/light.png', 'MFD-иконка использует Web Adapter маршрут');
+        assert.notInclude(html, '8084', 'MFD-иконка не ссылается на порт 8084');
+    });
+
+    it('iconHtml: некорректная пользовательская ссылка возвращает заглушку', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.iconHtml({ kind: 'url', value: '/bad/path.png' }, '32px');
+        assert.include(html, '📄', 'некорректная ссылка возвращает заглушку');
+    });
+
+    it('barIconHtml: пользовательская иконка использует порт 8084', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.barIconHtml({ kind: 'url', value: '/floorplan-visualizer/baricon.png' }, '28px');
+        assert.include(html, 'http://localhost:8084/floorplan-visualizer/baricon.png', 'бар-иконка ссылается на порт 8084');
+    });
+
+    it('slotHtml: пользовательская иконка слота использует порт 8084', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.slotHtml({ kind: 'url', value: '/floorplan-visualizer/sloticon.png' }, '#fff');
+        assert.include(html, 'http://localhost:8084/floorplan-visualizer/sloticon.png', 'иконка слота ссылается на порт 8084');
+    });
+
+    it('previewSlot: пользовательская иконка превью использует порт 8084', function () {
+        const { sandbox } = createSandbox();
+        const html = sandbox.__exposed.previewSlot({ kind: 'url', value: '/floorplan-visualizer/previewicon.png' });
+        assert.include(html, 'http://localhost:8084/floorplan-visualizer/previewicon.png', 'превью иконки ссылается на порт 8084');
     });
 });
