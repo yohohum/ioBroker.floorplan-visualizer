@@ -93,17 +93,52 @@ describe('admin jsonConfig validation', function () {
         assert.isObject(jsonConfig.items);
     });
 
+    it('should have non-saving _general panel', function () {
+        assert.property(jsonConfig.items, '_general', '_general panel should exist');
+        assert.strictEqual(jsonConfig.items._general.type, 'panel');
+        assert.strictEqual(jsonConfig.items._general.label, 'General');
+        assert.property(jsonConfig.items._general, 'items');
+        assert.isObject(jsonConfig.items._general.items);
+    });
+
+    it('should have presentationPort item in _general panel', function () {
+        assert.property(jsonConfig.items._general.items, 'presentationPort');
+        const portItem = jsonConfig.items._general.items.presentationPort;
+        assert.strictEqual(portItem.type, 'number');
+        assert.strictEqual(portItem.label, 'Presentation port');
+        assert.strictEqual(portItem.default, 8084);
+        assert.strictEqual(portItem.min, 1024);
+        assert.strictEqual(portItem.max, 65535);
+        assert.strictEqual(portItem.step, 1);
+        assert.property(portItem, 'help');
+    });
+
+    it('should have bind item in _general panel', function () {
+        assert.property(jsonConfig.items._general.items, 'bind');
+        const bindItem = jsonConfig.items._general.items.bind;
+        assert.strictEqual(bindItem.type, 'text');
+        assert.strictEqual(bindItem.label, 'IP address');
+        assert.strictEqual(bindItem.default, '0.0.0.0');
+        assert.property(bindItem, 'help');
+    });
+
+    it('should NOT have description property on items', function () {
+        const portItem = jsonConfig.items._general.items.presentationPort;
+        assert.notProperty(portItem, 'description');
+        const bindItem = jsonConfig.items._general.items.bind;
+        assert.notProperty(bindItem, 'description');
+    });
+
+    it('should NOT have general (non-underscore) key', function () {
+        assert.notProperty(jsonConfig.items, 'general');
+    });
+
     it('should NOT have adminApiToken field', function () {
-        const generalPanel = jsonConfig.items.general;
-        assert.isObject(generalPanel, 'General panel should exist');
-        const tokenField = generalPanel.items.adminApiToken;
-        assert.isUndefined(tokenField, 'adminApiToken field should not exist in jsonConfig');
+        assert.notProperty(jsonConfig.items._general.items, 'adminApiToken');
     });
 
     it('should NOT have textSendTo fields', function () {
-        const generalPanel = jsonConfig.items.general;
-        assert.isObject(generalPanel, 'General panel should exist');
-        const sendToFields = Object.values(generalPanel.items).filter(i => i.type === 'textSendTo');
+        const sendToFields = Object.values(jsonConfig.items._general.items).filter(i => i.type === 'textSendTo');
         assert.lengthOf(sendToFields, 0, 'No textSendTo fields should exist');
     });
 });

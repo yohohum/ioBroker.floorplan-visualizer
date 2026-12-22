@@ -6,8 +6,9 @@
     }
   },
   "items": {
-    "general": {
+    "_general": {
       "type": "panel",
+      "label": "General",
       "items": {
         "presentationPort": {
           "type": "number",
@@ -15,12 +16,14 @@
           "default": 8084,
           "min": 1024,
           "max": 65535,
-          "step": 1
+          "step": 1,
+          "help": "Port for the presentation mode (embedding in dashboards)"
         },
         "bind": {
           "type": "text",
           "label": "IP address",
-          "default": "0.0.0.0"
+          "default": "0.0.0.0",
+          "help": "Network interface to bind (0.0.0.0 = all interfaces)"
         }
       }
     }
