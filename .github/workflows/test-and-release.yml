@@ -26,7 +26,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22.x'
           cache: 'npm'
 
       - name: Install dependencies
@@ -44,7 +44,7 @@ jobs:
       - name: Run checks
         uses: ioBroker/testing-action-check@v2
         with:
-          node-version: '20'
+          node-version: '22.x'
 
   adapter-tests:
     name: Adapter Tests
@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: ['20', '22', '24', '26']
+        node-version: ['22', '24', '26']
         os: [ubuntu-latest, windows-latest, macos-latest]
       fail-fast: false
     steps:
