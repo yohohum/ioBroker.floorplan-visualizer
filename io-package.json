@@ -102,8 +102,7 @@
     "keywords": [
       "floorplan",
       "visualization",
-      "smart home",
-      "ioBroker"
+      "smart home"
     ],
     "license": "MIT",
     "platform": "Javascript/Node.js",
