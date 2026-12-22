@@ -168,7 +168,6 @@ Clean view for embedding in dashboards:
 ### Adapter settings
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| Editor port | 8083 | Port for visual editor |
 | Presentation port | 8084 | Port for presentation mode |
 | IP address | 0.0.0.0 | Network interface to bind |
 
