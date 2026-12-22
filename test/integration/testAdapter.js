@@ -121,8 +121,9 @@ async function deleteFileViaFdb(fileName) {
 /**
  * Verify a file is no longer present in the real ioBroker FileDB.
  * Uses the штатный harness objects API (`fileExists`) which checks the
- * FileDB storage for adapter namespace `floorplan-visualizer` — the exact
- * namespace used by production `writeFileAsync('floorplan-visualizer', ...)`.
+ * FileDB storage for adapter namespace `floorplan-visualizer.0` — the exact
+ * instance namespace used by production `writeFileAsync(this.namespace, ...)`
+ * in `main.js:onMessage()` for instance `floorplan-visualizer.0`.
  * `writeFileAsync` does not create objects DB objects, so checking an object
  * ID would always return null; `fileExists` is the correct existence check.
  * Returns true => file still exists (test fails); false => deleted (success).
@@ -131,7 +132,7 @@ async function deleteFileViaFdb(fileName) {
  * @returns {Promise<void>}
  */
 async function assertFileDeleted(fileName) {
-    const exists = await harness.objects.fileExists('floorplan-visualizer', fileName);
+    const exists = await harness.objects.fileExists('floorplan-visualizer.0', fileName);
     if (exists) {
         throw new Error(`Expected file ${fileName} to be deleted, but it still exists`);
     }
@@ -140,8 +141,9 @@ async function assertFileDeleted(fileName) {
 /**
  * Verify a file is present in the real ioBroker FileDB right after write.
  * Uses the штатный harness objects API (`fileExists`) which checks the
- * FileDB storage for adapter namespace `floorplan-visualizer` — the exact
- * namespace used by production `writeFileAsync('floorplan-visualizer', ...)`.
+ * FileDB storage for adapter namespace `floorplan-visualizer.0` — the exact
+ * instance namespace used by production `writeFileAsync(this.namespace, ...)`
+ * in `main.js:onMessage()` for instance `floorplan-visualizer.0`.
  * `writeFileAsync` does not create objects DB objects, so checking an object
  * ID would always return null; `fileExists` is the correct existence check.
  * Returns false => file missing (test fails); true => exists (success).
@@ -150,7 +152,7 @@ async function assertFileDeleted(fileName) {
  * @returns {Promise<void>}
  */
 async function assertFileExists(fileName) {
-    const exists = await harness.objects.fileExists('floorplan-visualizer', fileName);
+    const exists = await harness.objects.fileExists('floorplan-visualizer.0', fileName);
     if (!exists) {
         throw new Error(`Expected file ${fileName} to exist after write, but it does not`);
     }
