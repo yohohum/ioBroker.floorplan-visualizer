@@ -90,20 +90,20 @@ describe('admin jsonConfig validation', function () {
     it('should be valid JSON config', function () {
         assert.equal(jsonConfig.type, 'panel');
         assert.property(jsonConfig, 'items');
-        assert.isArray(jsonConfig.items);
+        assert.isObject(jsonConfig.items);
     });
 
     it('should NOT have adminApiToken field', function () {
-        const generalPanel = jsonConfig.items.find(i => i.title === 'General');
+        const generalPanel = jsonConfig.items.general;
         assert.isObject(generalPanel, 'General panel should exist');
-        const tokenField = generalPanel.items.find(i => i.name === 'adminApiToken');
+        const tokenField = generalPanel.items.adminApiToken;
         assert.isUndefined(tokenField, 'adminApiToken field should not exist in jsonConfig');
     });
 
     it('should NOT have textSendTo fields', function () {
-        const generalPanel = jsonConfig.items.find(i => i.title === 'General');
+        const generalPanel = jsonConfig.items.general;
         assert.isObject(generalPanel, 'General panel should exist');
-        const sendToFields = generalPanel.items.filter(i => i.type === 'textSendTo');
+        const sendToFields = Object.values(generalPanel.items).filter(i => i.type === 'textSendTo');
         assert.lengthOf(sendToFields, 0, 'No textSendTo fields should exist');
     });
 });
