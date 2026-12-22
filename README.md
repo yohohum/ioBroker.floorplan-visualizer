@@ -92,17 +92,16 @@ The adapter provides a visual editor for designing floor plans and a separate pr
 1. In ioBroker admin, go to **Adapters** → **Install from URL**
 2. Enter: `https://github.com/yohohum/ioBroker.floorplan-visualizer`
 3. After installation, configure ports in adapter settings:
-   - **Editor port** (default 8083)
-   - **Presentation port** (default 8084)
-   - **IP address** (0.0.0.0 = all interfaces)
-4. Open editor: `http://<your-ip>:8083/editor.html`
+   - **Presentation port** (default 8084) — port for the presentation server
+   - **IP address** (0.0.0.0 = all interfaces) — network interface to bind
+4. Open editor: `http://<your-ip>:<web_port>/floorplan-visualizer/editor.html` (served by ioBroker Web Adapter)
 
 ### MFD Icons
 To use the MFD icon set, install the `icons-mfd-png` adapter in ioBroker. The adapter will automatically detect icons and make them available in the editor.
 
 ## 📖 Usage
 
-### Editor (`http://<ip>:8083/editor.html`)
+### Editor (`http://<ip>:<web_port>/floorplan-visualizer/editor.html`)
 
 #### Top panel
 - **⚙ Settings** — global plan and button panel settings
@@ -222,66 +221,41 @@ Clean view for embedding in dashboards:
 ```
  
 ## 🔒 Security Model
- 
-The adapter implements a comprehensive security model to protect your smart home:
- 
-### Authentication & Authorization
- 
-- **Admin API (port 8083)**: Requires Bearer token authentication
-  - Token is auto-generated on first start (32-byte hex)
-  - Stored in adapter native configuration
-  - Must be included as `Authorization: Bearer <token>` header
-  - All admin endpoints protected: config read/write, state read/write, objects, icons, upload
- 
-- **Presentation API (port 8084)**: Allowlist-based access control
-  - No authentication required for read-only access
-  - State reads/writes restricted to device states configured in floorplan
-  - Automatic allowlist built from configured device `stateIds`
-  - Prevents unauthorized access to arbitrary ioBroker states
- 
-### API Separation
- 
-- **Admin server** (editor): Full management capabilities with authentication
-- **Presentation server** (viewer): Restricted to configured devices only
-- Separate Express applications with independent middleware
-- No cross-access between admin and presentation endpoints
- 
+
+The adapter implements security controls for the presentation server and file uploads:
+
+### Presentation API (port 8084)
+- No authentication required for read-only access
+- State reads/writes restricted to device states configured in floorplan
+- Automatic allowlist built from configured device `stateIds`
+- Only 'switch' device types allow write access; others are read-only
+- Prevents unauthorized access to arbitrary ioBroker states
+
 ### CORS Policy
- 
-- Restricted to localhost origins (`http://localhost:8083`, `http://localhost:8084`, `http://127.0.0.1:8083`, `http://127.0.0.1:8084`)
+- Restricted to origins derived from Web Adapter configuration and presentation server address
+- Includes Web Adapter host/port, localhost, LAN IP addresses, and presentation server origins
 - No wildcard (`*`) origins
-- Credentials allowed for admin API
- 
+
 ### File Upload Protection
- 
 - Filename sanitization (alphanumeric, dots, underscores, hyphens only)
 - Base64 payload validation
 - 10 MB file size limit
 - Path traversal protection (directory containment verification)
 - MIME type validation via file signature checking
 - No executable content execution
- 
+
 ### Network Security
- 
 - Configurable bind address (default `0.0.0.0` for all interfaces)
-- Admin and presentation ports must be different
-- Port validation (1-65535)
+- Presentation port validation (1-65535)
 - Proper error handling for `EADDRINUSE` and `EACCES`
 - Secure server shutdown on unload
- 
-### Admin Token Management
- 
-- Auto-generated 32-byte cryptographically secure token on first start
-- Persisted in adapter native configuration
-- Token persists across restarts
-- Regenerated only if missing or invalid
  
 ## 🏗️ Architecture
 
 - **Backend**: Node.js + Express + ioBroker adapter-core
 - **Frontend**: Vanilla JavaScript (no frameworks, no build step)
-- **Storage**: ioBroker states (JSON config) + file system (uploads)
-- **Communication**: HTTP REST API + polling (2s for states, 1s for config)
+- **Storage**: ioBroker states (JSON config) + ioBroker FileDB (user uploads)
+- **Communication**: Socket.IO (via Web Adapter) + HTTP REST API (presentation server) + polling (2s for states, 1s for config)
 - **Scaling**: Dynamic size calculation via JavaScript considering window and image dimensions
 
 ## 📄 License
@@ -423,17 +397,16 @@ This adapter was developed with AI assistance (Qwen 3.7).
 1. В админке ioBroker перейдите в **Адаптеры** → **Установить из URL**
 2. Введите: `https://github.com/yohohum/ioBroker.floorplan-visualizer`
 3. После установки настройте порты в настройках адаптера:
-   - **Порт редактора** (по умолчанию 8083)
-   - **Порт презентации** (по умолчанию 8084)
-   - **IP адрес** (0.0.0.0 = все интерфейсы)
-4. Откройте редактор: `http://<ваш-ip>:8083/editor.html`
+   - **Порт презентации** (по умолчанию 8084) — порт сервера презентации
+   - **IP адрес** (0.0.0.0 = все интерфейсы) — сетевой интерфейс для привязки
+4. Откройте редактор: `http://<ваш-ip>:<web_port>/floorplan-visualizer/editor.html` (обслуживается Web Adapter ioBroker)
 
 ### MFD-иконки
 Для использования набора иконок MFD установите адаптер `icons-mfd-png` в ioBroker. Адаптер автоматически обнаружит иконки и сделает их доступными в редакторе.
 
 ## 📖 Использование
 
-### Редактор (`http://<ip>:8083/editor.html`)
+### Редактор (`http://<ip>:<web_port>/floorplan-visualizer/editor.html`)
 
 #### Верхняя панель
 - **⚙ Настройки** — глобальные настройки плана и панелей кнопок
@@ -500,7 +473,6 @@ This adapter was developed with AI assistance (Qwen 3.7).
 ### Настройки адаптера
 | Параметр | По умолчанию | Описание |
 |----------|--------------|----------|
-| Порт редактора | 8083 | Порт для визуального редактора |
 | Порт презентации | 8084 | Порт для режима презентации |
 | IP адрес | 0.0.0.0 | Сетевой интерфейс для привязки |
 
@@ -554,8 +526,8 @@ This adapter was developed with AI assistance (Qwen 3.7).
 
 - **Backend**: Node.js + Express + ioBroker adapter-core
 - **Frontend**: Vanilla JavaScript (без фреймворков и сборки)
-- **Хранилище**: ioBroker states (JSON конфигурация) + файловая система (загрузки)
-- **Коммуникация**: HTTP REST API + polling (2 сек для состояний, 1 сек для конфигурации)
+- **Хранилище**: ioBroker states (JSON конфигурация) + FileDB ioBroker (загруженные пользователем файлы)
+- **Коммуникация**: Socket.IO (через Web Adapter) + HTTP REST API (сервер презентации) + опрос (2 сек для состояний, 1 сек для конфигурации)
 - **Масштабирование**: Динамический расчёт размеров через JavaScript с учётом размеров окна и изображения
 
 ## 📄 Лицензия
