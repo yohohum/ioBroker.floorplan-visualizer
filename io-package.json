@@ -140,7 +140,17 @@
     "loglevel": "info",
     "tier": 3,
     "enabled": true,
-    "extIcon": "https://raw.githubusercontent.com/yohohum/ioBroker.floorplan-visualizer/master/admin/icon.svg"
+    "extIcon": "https://raw.githubusercontent.com/yohohum/ioBroker.floorplan-visualizer/master/admin/icon.svg",
+    "dependencies": [
+      {
+        "js-controller": ">=6.0.11"
+      }
+    ],
+    "globalDependencies": [
+      {
+        "admin": ">=7.6.17"
+      }
+    ]
   },
 "native": {
     "adminPort": 8083,
