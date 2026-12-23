@@ -1,7 +1,6 @@
 'use strict';
 
 const http = require('http');
-const path = require('path');
 const chai = require('chai');
 
 const assert = chai.assert;

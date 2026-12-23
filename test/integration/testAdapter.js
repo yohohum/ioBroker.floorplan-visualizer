@@ -7,7 +7,6 @@ global.should = chai.should();
 
 const { tests } = require('@iobroker/testing');
 const path = require('path');
-const fs = require('fs');
 const axios = require('axios');
 
 const adapterDir = path.join(__dirname, '..', '..');
