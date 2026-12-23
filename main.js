@@ -589,7 +589,7 @@ class FloorplanVisualizer extends utils.Adapter {
         let baseDir;
         try {
             baseDir = utils.getAbsoluteDefaultDataDir();
-        } catch (e) {
+        } catch {
             baseDir = '/opt/iobroker/iobroker-data';
         }
         const dir = path.join(baseDir, 'floorplan-visualizer.0', 'files');
@@ -620,7 +620,7 @@ class FloorplanVisualizer extends utils.Adapter {
                 if (fs.existsSync(dir) && fs.readdirSync(dir).some(f => f.endsWith('.png'))) {
                     return dir;
                 }
-            } catch (e) {
+            } catch {
                 // ignore
             }
         }
@@ -647,7 +647,7 @@ class FloorplanVisualizer extends utils.Adapter {
                     this.webSecurePort = webAdapter.native.securePort;
                 }
             }
-        } catch (e) {
+        } catch {
             this.log.debug('Web adapter not found, using default settings');
         }
     }
@@ -1099,7 +1099,7 @@ class FloorplanVisualizer extends utils.Adapter {
             });
             decompressed = result.buffer;
             bytesRead = result.engine.bytesWritten;
-        } catch (e) {
+        } catch {
             return false; // Corrupted, truncated, or oversized zlib/DEFLATE stream
         }
 
@@ -2011,7 +2011,7 @@ class FloorplanVisualizer extends utils.Adapter {
             try {
                 const files = fs.readdirSync(self.iconsDir);
                 res.json(files.filter(f => f.endsWith('.png')).map(f => f.replace('.png', '')));
-            } catch (e) {
+            } catch {
                 res.status(500).json([]);
             }
         });
