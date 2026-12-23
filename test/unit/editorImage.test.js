@@ -391,7 +391,7 @@ describe('editor.js - image save & /uploads/ migration', function () {
     });
 
     it('loadConfig: мигрирует старые ссылки /uploads/filename -> /floorplan-visualizer/filename', async function () {
-        const { sandbox, socket, emits } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
@@ -415,7 +415,7 @@ describe('editor.js - image save & /uploads/ migration', function () {
     });
 
     it('loadConfig: миграция идемпотентна, не дублирует префикс уже преобразованных ссылок', async function () {
-        const { sandbox, socket, emits } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
@@ -445,7 +445,7 @@ describe('editor.js - image save & /uploads/ migration', function () {
     });
 
     it('loadConfig: сохраняет остальные поля конфигурации при миграции', async function () {
-        const { sandbox, socket, emits } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
@@ -471,7 +471,7 @@ describe('editor.js - image save & /uploads/ migration', function () {
     });
 
     it('loadConfig: не стирает ссылку, если файл отсутствует (меняется только префикс)', async function () {
-        const { sandbox, socket, emits } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
