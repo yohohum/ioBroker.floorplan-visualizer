@@ -143,7 +143,7 @@ function connectSocket() {
             } else {
                 // VIS-2 pattern: authenticate callback is (error, isSecure) — error first
                 const authGen = ++authGeneration;
-                socket.emit('authenticate', adapterSocketSession, function(error, isSecure) {
+                socket.emit('authenticate', adapterSocketSession, function(error) {
                     // Ignore stale callbacks from cancelled/disconnected attempts
                     if (authGen !== authGeneration) {
                         return;
