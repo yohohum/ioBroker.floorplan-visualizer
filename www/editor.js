@@ -1169,8 +1169,9 @@ vd.appendChild(ln);
 }
 /**
  * Формирует HTML-строку слота иконки.
- * Возвращает резервный маркер при отсутствии слота.
+ * Возвращает резервный маркер при отсутствии слота или неподходящем значении.
  * Поддерживает виды emoji, mfd и url.
+ * Цвет оформления применяет через safeColor(color, '#fff'), то есть при неподходящем цвете используется #fff.
  * @param slot объект слота иконки
  * @param color цвет иконки
  * @returns HTML-строка слота иконки
@@ -1178,9 +1179,9 @@ vd.appendChild(ln);
 function slotHtml(slot,color){if(!slot)return'<span class="mi">•</span>';if(slot.kind==='emoji')return'<span class="mi">'+esc(slot.value)+'</span>';var u='';if(slot.kind==='mfd'){var n=safeMfdName(slot.value);if(!n)return'<span class="mi">•</span>';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(slot.value));if(!u)return'<span class="mi">•</span>';}return'<span class="im" style="width:100%;height:100%;background-color:'+safeColor(color,'#fff')+';-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 /**
  * Формирует HTML-строку превью слота иконки.
- * Возвращает резервный символ при отсутствии слота.
+ * Возвращает символ • при отсутствии слота или неподходящем значении.
  * Поддерживает виды emoji, mfd и url.
- * Использует фиксированные размеры 28x28 пикселей.
+ * Для emoji используется font-size:22px, для графической иконки — width:28px и height:28px.
  * @param slot объект слота иконки
  * @returns HTML-строка превью слота
  */
