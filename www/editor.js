@@ -1059,9 +1059,10 @@ lockEl.remove();
 });
 }
 /**
- * Собирает уникальные идентификаторы состояний устройств текущего слоя.
- * Возвращает пустой массив, если текущий этаж или слой отсутствует.
- * @returns массив уникальных идентификаторов состояний
+ * Собирает уникальные идентификаторы состояний устройств всех слоёв текущего этажа.
+ * Пропускает пустые идентификаторы и исключает дубликаты.
+ * Возвращает пустой массив, если текущий этаж отсутствует.
+ * @returns массив уникальных идентификаторов состояний устройств всех слоёв текущего этажа
  */
 function collectStates(){var ids=[];var cur=getCurrentFloor();if(!cur)return ids;(cur.floor.layers||[]).forEach(function(l){(l.devices||[]).forEach(function(d){(d.stateIds||[]).forEach(function(s){if(s&&ids.indexOf(s)<0)ids.push(s);});});});return ids;}
 function startLive(){stopLive();pollLive();checkLocks();liveTimer=setInterval(function(){pollLive();checkLocks();},2000);}
