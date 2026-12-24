@@ -116,12 +116,21 @@ let connectionWaiters = [];
 // The callback ignores itself if its generation no longer matches current.
 let authGeneration = 0;
 
+/**
+ * Выполняет все ожидающие(callback) ожидание соединения Socket.IO.
+ * Передаёт каждому ожидающему результат готовности соединения и очищает очередь.
+ * @param ready готовность соединения
+ */
 function resolveWaiters(ready) {
     var waiters = connectionWaiters.slice(0);
     connectionWaiters = [];
     waiters.forEach(function(waiter) { waiter(ready); });
 }
 
+/**
+ * Обрабатывает все отложенные запросы в очереди Socket.IO.
+ * Если соединение не готово, ничего не делает.
+ */
 function processQueued() {
     if (!socketReady) {
         return;
@@ -132,6 +141,11 @@ function processQueued() {
     });
 }
 
+/**
+ * Отклоняет все ожидающие запросы Socket.IO с переданной ошибкой.
+ * Очищает таймеры и список ожидающих запросов.
+ * @param error ошибка для отклонения запросов
+ */
 function rejectPending(error) {
     pendingRequests.forEach(function(pr) {
         if (pr.timer) {
@@ -405,6 +419,12 @@ function initAutoAuth() {
     });
 }
 
+/**
+ * Обеспечивает базовую структуру конфигурации: создаёт объект, если отсутствует,
+ * инициализирует массивы этажей и шаблонов, переносит направляющие из корня
+ * конфига в первый этаж и гарантирует наличие массива направляющих у каждого этажа.
+ * Модифицирует объект конфигурации на месте.
+ */
 function ensureConfig(){
 if(!config||typeof config!=='object')config={};
 if(!Array.isArray(config.floors))config.floors=[];
@@ -420,6 +440,11 @@ config.floors.forEach(function(f){
 if(!Array.isArray(f.guides))f.guides=[];
 });
 }
+/**
+ * Мигрирует URL изображений этажей со старого префикса /uploads/ на новый
+ * /floorplan-visualizer/. Изменяет только строки ссылок, файлы не перемещает
+ * и не удаляет. Модифицирует объект конфигурации на месте.
+ */
 function migrateImageUrls(){
 if(!config||!Array.isArray(config.floors))return;
 config.floors.forEach(function(f){
@@ -429,6 +454,14 @@ f.image='/floorplan-visualizer/'+fileName;
 }
 });
 }
+/**
+ * Нормализует тип устройства в каноническое значение.
+ * 'value_read', 'value_write' и 'value' приводятся к 'value',
+ * 'list' приводится к 'switch', иначе возвращается исходное значение
+ * или 'switch' по умолчанию.
+ * @param t исходный тип устройства
+ * @returns нормализованный тип устройства
+ */
 function normalizeType(t){if(t==='value_read'||t==='value_write'||t==='value')return'value';if(t==='list')return'switch';return t||'switch';}
 function isValue(t){return t==='value';}
 function iconStates(){return isValue(gv('deviceObjType'))?[{k:'min',l:'Тревога мин'},{k:'norm',l:'Норма'},{k:'max',l:'Тревога макс'}]:[{k:'on',l:'Вкл'},{k:'off',l:'Выкл'}];}
