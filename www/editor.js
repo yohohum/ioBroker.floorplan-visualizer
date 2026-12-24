@@ -50,6 +50,11 @@ return false;}
  * @returns валидный CSS-цвет или def
  */
 function safeColor(value,def){return typeof value==='string'&&isValidCssColor(value)?value:def;}
+/**
+ * Возвращает координату в диапазоне 0–100, иначе 50 по умолчанию.
+ * @param v проверяемое значение координаты
+ * @returns валидная координата или 50
+ */
 function coordDef(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v:50;}
 /**
  * Проверяет, является ли значение безопасным локальным URL.
@@ -463,15 +468,42 @@ f.image='/floorplan-visualizer/'+fileName;
  * @returns нормализованный тип устройства
  */
 function normalizeType(t){if(t==='value_read'||t==='value_write'||t==='value')return'value';if(t==='list')return'switch';return t||'switch';}
+/**
+ * Проверяет, является ли тип устройства значением ('value').
+ * @param t тип устройства для проверки
+ * @returns true если тип равен 'value', иначе false
+ */
 function isValue(t){return t==='value';}
 function iconStates(){return isValue(gv('deviceObjType'))?[{k:'min',l:'Тревога мин'},{k:'norm',l:'Норма'},{k:'max',l:'Тревога макс'}]:[{k:'on',l:'Вкл'},{k:'off',l:'Выкл'}];}
+/**
+ * Возвращает цвет по ключу состояния устройства.
+ * При неизвестном ключе возвращает '#000'.
+ * @param k ключ состояния (on, off, min, norm, max)
+ * @returns цвет в формате HEX
+ */
 function defColor(k){return{on:'#0cbaba',off:'#7f8c8d',min:'#e74c3c',norm:'#2ecc71',max:'#e74c3c'}[k]||'#000';}
 function getStateKey(dev,v){if(isValue(dev.objType)){var n=parseFloat(v);if(!isNaN(n)){if(dev.warnBelow!==''&&dev.warnBelow!=null&&n<+dev.warnBelow)return'min';if(dev.warnAbove!==''&&dev.warnAbove!=null&&n>+dev.warnAbove)return'max';}return'norm';}return v?'on':'off';}
+/**
+ * Возвращает набор слотов иконки для типа устройства.
+ * Для value-типа — min/norm/max, для switch-типа — on/off.
+ * @param t тип устройства ('value' или иной)
+ * @returns объект со слотами иконки
+ */
 function defaultSlots(t){return isValue(t)?{min:{kind:'emoji',value:'⚠️'},norm:{kind:'emoji',value:'🟢'},max:{kind:'emoji',value:'🔺'}}:{on:{kind:'emoji',value:'💡'},off:{kind:'emoji',value:'🌑'}};}
+/**
+ * Формирует объект настроек иконки устройства.
+ * Использует defColor и defaultSlots для заполнения цветов и слотов.
+ * @param t тип устройства ('value' или иной)
+ * @returns объект настроек иконки
+ */
 function defaultIcon(t){var keys=isValue(t)?['min','norm','max']:['on','off'];var bg={},co={},bd={};keys.forEach(function(k){bg[k]='#fff';co[k]=defColor(k);bd[k]=defColor(k);});return{size:48,opacity:1,bg:bg,color:co,border:bd,slots:defaultSlots(t)};}
 function applyFont(el,f){el.style.fontFamily=f.family;el.style.fontWeight=f.weight;el.style.fontSize=f.size;el.style.color=f.color;if(f.bgColor&&f.bgColor!=='transparent')el.style.backgroundColor=f.bgColor;}
 function fillFont(el,cur){cur=cur||'Arial';el.innerHTML='';var found=false;FONTS.forEach(function(f){var o=document.createElement('option');o.value=f;o.textContent=f;if(f===cur){o.selected=true;found=true;}el.appendChild(o);});if(!found){var o=document.createElement('option');o.value=cur;o.textContent=cur;o.selected=true;el.appendChild(o);}}
 function fillWeight(el,cur){cur=String(cur||'400');if(cur==='normal')cur='400';if(cur==='bold')cur='700';el.innerHTML='';WEIGHTS.forEach(function(w){var o=document.createElement('option');o.value=w[0];o.textContent=w[1];if(w[0]===cur)o.selected=true;el.appendChild(o);});}
+/**
+ * Возвращает объект настроек панели этажа или слоя со значениями по умолчанию.
+ * @returns объект настроек панели
+ */
 function barDefaults(){return{height:40,width:120,gap:8,radius:100,orient:'h',position:'top',align:'center',textAlign:'left',icon:null,iconPos:'left',active:{bg:'#0cbaba',border:'#0cbaba',font:{family:'Roboto',weight:'500',size:'14px',color:'#ffffff'}},inactive:{bg:'#2a2f36',border:'#3a4048',font:{family:'Roboto',weight:'500',size:'14px',color:'#e8eaed'}}};}
 document.addEventListener('DOMContentLoaded',function(){initAutoAuth();});
 function loadConfig(){
@@ -496,7 +528,15 @@ function saveConfig(cb){
     });
 }
 // === ОСНОВНОЙ ФОН ЭКРАНА И РАДИУС ПОДЛОЖКИ ===
+/**
+ * Возвращает цвет фона экрана из конфигурации или '#f7f9fc' по умолчанию.
+ * @returns цвет фона в формате HEX
+ */
 function screenBg(){return(config&&config.screenBg)||'#f7f9fc';}
+/**
+ * Возвращает радиус подложки из конфигурации или 16 по умолчанию.
+ * @returns радиус подложки
+ */
 function backdropRadius(){return(config&&config.backdropRadius!=null)?config.backdropRadius:16;}
 function applyScreenBg(){
 document.body.style.background=safeColor(screenBg(),'#f7f9fc');
@@ -550,6 +590,10 @@ d.y=Math.max(0,Math.min(100,d.y+dy));
 saveConfig();
 renderPlanMarkers(cur.floor,cur.idx);
 });
+/**
+ * Возвращает режим масштаба из конфигурации или 'height' по умолчанию.
+ * @returns режим масштаба
+ */
 function scaleMode(){return(config&&config.scaleMode)||'height';}
 function renderGuides(){
 var inner=document.querySelector('.plan-inner');if(!inner)return;
