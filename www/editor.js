@@ -920,6 +920,12 @@ clearSelection();
 lastRenderedFloorId=null;
 renderFloorWorkspace();
 }
+/**
+ * Возвращает текущий этаж и его индекс из config.floors.
+ * Ищет этаж по текущему currentFloorId.
+ * Возвращает null, если этаж не найден.
+ * @returns объект со свойствами floor (этаж) и idx (индекс), или null
+ */
 function getCurrentFloor(){for(var i=0;i<config.floors.length;i++)if(config.floors[i].id===currentFloorId)return{floor:config.floors[i],idx:i};return null;}
 /**
  * Возвращает цвет фона плана из конфигурации или '#2a2f36' по умолчанию.
@@ -997,6 +1003,14 @@ function removeLayer(fIdx,lId,e){if(e)e.stopPropagation();if(!confirm('Удал�
 function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();var floorId=(config&&config.floors&&config.floors[fIdx]&&config.floors[fIdx].id)||null;r.onerror=function(){showDebug('Ошибка чтения файла');};r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(floorId&&config.floors&&config.floors.length>0){for(var i=0;i<config.floors.length;i++){if(config.floors[i].id===floorId){config.floors[i].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);break;}}}}).catch(function(){showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f)}
 function openSettingsModal(){sv('screenBg',config.screenBg||'#f7f9fc');sv('planBg',config.planBg||'#2a2f36');sv('backdropRadius',config.backdropRadius!=null?config.backdropRadius:16);sv('scaleMode',config.scaleMode||'height');fillBarFields();$('settingsModal').classList.add('active');$('settingsModal').querySelector('.modal').scrollTop=0;}
 function closeSettingsModal(){iconOpId++;$('settingsModal').classList.remove('active');}
+/**
+ * Возвращает настройки панели этажа или слоя.
+ * При t === 'floor' возвращает config.floorBar, иначе config.layerBar.
+ * Если выбранное значение ложно, возвращает результат barDefaults().
+ * Возвращает существующий объект конфигурации без клонирования.
+ * @param t тип панели ('floor' или иное)
+ * @returns объект настроек панели
+ */
 function getBar(t){return(t==='floor'?config.floorBar:config.layerBar)||barDefaults();}
 function barIconHtml(icon,h){if(!icon)return'';if(icon.kind==='emoji')return'<span style="font-size:'+h+';line-height:1">'+esc(icon.value)+'</span>';var u='';if(icon.kind==='mfd'){var n=safeMfdName(icon.value);if(!n)return'';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(icon.value));if(!u)return'';}return'<span class="im" style="width:'+h+';height:'+h+';background-color:currentColor;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 function updateBarIconPreview(){$('barIconPreview').innerHTML=barIcon?barIconHtml(barIcon,'28px'):'';}
