@@ -921,6 +921,10 @@ lastRenderedFloorId=null;
 renderFloorWorkspace();
 }
 function getCurrentFloor(){for(var i=0;i<config.floors.length;i++)if(config.floors[i].id===currentFloorId)return{floor:config.floors[i],idx:i};return null;}
+/**
+ * Возвращает цвет фона плана из конфигурации или '#2a2f36' по умолчанию.
+ * @returns цвет фона в формате HEX
+ */
 function planBg(){return(config&&config.planBg)||'#2a2f36';}
 function renderFloorWorkspace(){
 renderFloorTabs();
@@ -1266,8 +1270,27 @@ $('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!
 $('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var opId=++iconOpId;var opSlotTarget=slotTarget;var r=new FileReader();r.onerror=function(){if(opId!==iconOpId)return;showDebug('Ошибка чтения файла');};r.onload=function(e){if(opId!==iconOpId)return;if(slotTarget!==opSlotTarget)return;var fileName='baricon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(opId!==iconOpId)return;if(slotTarget!==opSlotTarget)return;barIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updateBarIconPreview();}).catch(function(){if(opId!==iconOpId)return;showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f);this.value=''});
 $('floorEditImageInput').addEventListener('change',function(){handleFloorEditImage(this);});
 function buildIoBrokerTree(o){var r={children:{},leaf:null};o.forEach(function(obj){var p=obj.id.split('.');var n=r;for(var i=0;i<p.length;i++){var k=p[i];if(!n.children[k])n.children[k]={children:{},leaf:null};n=n.children[k];if(i===p.length-1)n.leaf=obj;}});return r;}
+/**
+ * Рекурсивно считает количество листьев в дереве объектов.
+ * Узел с непустым leaf считается за один, плюс рекурсивный подсчёт дочерних узлов.
+ * @param n узел дерева
+ * @returns количество листьев
+ */
 function countLeaves(n){var c=n.leaf?1:0;for(var k in n.children)c+=countLeaves(n.children[k]);return c;}
+/**
+ * Возвращает экранированные метаданные узла (room, func) в скобках.
+ * Для отсутствующего объекта возвращает пустую строку.
+ * @param o объект узла дерева
+ * @returns строка с метаданными или пустая строка
+ */
 function nodeMeta(o){if(!o)return'';var a=[esc(o.room),esc(o.func)].filter(Boolean);return a.length?' ('+a.join(', ')+')':'';}
+/**
+ * Проверяет вхождение строки фильтра в идентификатор или имя объекта.
+ * При пустом фильтре возвращает true. Сравнение регистронезависимое.
+ * @param o объект для проверки
+ * @param f строка фильтра
+ * @returns true если совпадение найдено, иначе false
+ */
 function matchesLeaf(o,f){if(!f)return true;var fl=f.toLowerCase();return o.id.toLowerCase().indexOf(fl)!==-1||(o.name&&String(o.name).toLowerCase().indexOf(fl)!==-1);}
 function computeAutoExpand(n,p,f,set){var any=false;for(var k in n.children){var c=n.children[k];var cp=p?p+'.'+k:k;var self=c.leaf&&matchesLeaf(c.leaf,f);var d=computeAutoExpand(c,cp,f,set);if(self||d){set.add(p);any=true;}}return any;}
 function buildTreeHtml(n,p,depth,set,cur){var h='';var ks=Object.keys(n.children).sort();for(var i=0;i<ks.length;i++){var k=ks[i];var c=n.children[k];var cp=p?p+'.'+k:k;var br=Object.keys(c.children).length>0;
