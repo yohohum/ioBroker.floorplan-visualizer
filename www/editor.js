@@ -17,11 +17,23 @@ var WEIGHTS=[['300','Light (300)'],['400','Regular (400)'],['500','Medium (500)'
 var emojiGroups={'Освещение':['💡','🔆','💫','🕯️','✨'],'Розетки':['🔌','⚡','🔋'],'Климат':['🌡️','💧','❄️'],'Безопасность':['🔒','📹','🚪'],'Мультимедиа':['🔊','📻','📺']};
 function showDebug(m){var b=$('debugBanner');if(b){b.style.display='block';b.textContent=m;}}
 window.addEventListener('error',function(e){showDebug('JS: '+e.message+' ('+e.lineno+')');});
+/**
+ * Экранирует HTML-значимые символы в строке.
+ * Возвращает пустую строку для null и undefined.
+ * @param s значение для экранирования
+ * @returns экранированная строка
+ */
 function esc(s){return(s==null)?'':String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/'/g,'&#039;');}
 const NAMED_COLORS = new Set([
     'aliceblue','antiquewhite','aqua','aquamarine','azure','beige','bisque','black','blanchedalmond','blue','blueviolet','brown','burlywood','cadetblue','chartreuse','chocolate','coral','cornflowerblue','cornsilk','crimson','cyan','darkblue','darkcyan','darkgoldenrod','darkgray','darkgreen','darkgrey','darkkhaki','darkmagenta','darkolivegreen','darkorange','darkorchid','darkred','darksalmon','darkseagreen','darkslateblue','darkslategray','darkslategrey','darkturquoise','darkviolet','deeppink','deepskyblue','dimgray','dimgrey','dodgerblue','firebrick','floralwhite','forestgreen','fuchsia','gainsboro','ghostwhite','gold','goldenrod','gray','grey','green','greenyellow','honeydew','hotpink','indianred','indigo','ivory','khaki','lavender','lavenderblush','lawngreen','lemonchiffon','lightblue','lightcoral','lightcyan','lightgoldenrodyellow','lightgray','lightgrey','lightgreen','lightpink','lightsalmon','lightseagreen','lightskyblue','lightslategray','lightslategrey','lightsteelblue','lightyellow','lime','limegreen','linen','magenta','maroon','mediumaquamarine','mediumblue','mediumorchid','mediumpurple','mediumseagreen','mediumslateblue','mediumspringgreen','mediumturquoise','mediumvioletred','midnightblue','mintcream','mistyrose','moccasin','navy','navajowhite','oldlace','olive','olivedrab','orange','orangered','orchid','palegoldenrod','palegreen','paleturquoise','palevioletred','papayawhip','peachpuff','peru','pink','plum','powderblue','purple','rebeccapurple','red','rosybrown','royalblue','saddlebrown','salmon','sandybrown','seagreen','seashell','sienna','silver','skyblue','slateblue','slategray','slategrey','snow','springgreen','steelblue','tan','teal','thistle','tomato','turquoise','violet','wheat','white','whitesmoke','yellow','yellowgreen',
     'transparent','currentcolor','inherit','initial','unset'
 ]);
+/**
+ * Проверяет, является ли значение валидным CSS-цветом.
+ * Поддерживает HEX (#RGB, #RRGGBB, #RRGGBBAA), RGB/RGBA, HSL/HSLA и именованные цвета.
+ * @param value значение для проверки
+ * @returns true если значение является валидным CSS-цветом, иначе false
+ */
 function isValidCssColor(value){
 if(typeof value!=='string'||value.length===0||value.length>64)return false;
 if(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/i.test(value))return true;
@@ -31,12 +43,44 @@ if(m){const r=parseInt(m[1],10),g=parseInt(m[2],10),b=parseInt(m[3],10);if(r<0||
 const h=value.match(/^hsla?\(\s*(\d{1,3})\s*,\s*(\d{1,3})%\s*,\s*(\d{1,3})%\s*(?:,\s*(0(?:\.\d+)?|[01](?:\.\d+)?|\.\d+))?\s*\)$/i);
 if(h){const hh=parseInt(h[1],10),s=parseInt(h[2],10),l=parseInt(h[3],10);if(hh<0||hh>360||s<0||s>100||l<0||l>100)return false;if(h[4]!==undefined){const a=parseFloat(h[4]);if(a<0||a>1)return false;}return true;}
 return false;}
+/**
+ * Возвращает значение, если это валидный CSS-цвет, иначе возвращает def.
+ * @param value цветовое значение для проверки
+ * @param def значение по умолчанию, возвращаемое при невалидном цвете
+ * @returns валидный CSS-цвет или def
+ */
 function safeColor(value,def){return typeof value==='string'&&isValidCssColor(value)?value:def;}
 function coordDef(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=100?v:50;}
+/**
+ * Проверяет, является ли значение безопасным локальным URL.
+ * Разрешены только пути /uploads/, /floorplan-visualizer/ и /icons-mfd-png/.
+ * Возвращает пустую строку для невалидных значений.
+ * @param value URL-значение для проверки
+ * @returns исходное значение если URL валиден, иначе пустая строка
+ */
 function safeUrl(value){if(typeof value!=='string')return'';if(/^\/uploads\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/floorplan-visualizer\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/icons-mfd-png\/[A-Za-z0-9._-]+\.png$/i.test(value))return value;return'';}
 function imageUrl(url){if(!url)return'';var presPort=config?.presentationPort||8084;return'http://'+location.hostname+':'+presPort+url;}
+/**
+ * Проверяет, является ли значение безопасным именем MFD-иконки.
+ * Разрешены только латинские буквы, цифры, точка, подчёркивание и дефис.
+ * Возвращает пустую строку для невалидных значений.
+ * @param value имя файла MFD-иконки для проверки
+ * @returns исходное значение если имя валидно, иначе пустая строка
+ */
 function safeMfdName(value){if(typeof value!=='string')return'';if(/^[A-Za-z0-9._-]+$/.test(value))return value;return'';}
+/**
+ * Преобразует значение в строку и экранирует его для безопасного использования в JS и HTML.
+ * Экранирует обратный слэш, одинарную кавычку, перевод строки, HTML-сущности.
+ * @param s значение для преобразования и экранирования
+ * @returns экранированная строка
+ */
 function jsHtmlSafe(s){var js=String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\n/g,'\\n').replace(/\r/g,'\\r');return js.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+/**
+ * Разделяет строку по запятым.
+ * Преобразует null и undefined в пустую строку, пустую строку — в пустой массив.
+ * @param v значение для разделения
+ * @returns массив частей строки или пустой массив
+ */
 function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split(',');}
 function gv(id){return $(id).value;}
 function sv(id,v){$(id).value=v;}
