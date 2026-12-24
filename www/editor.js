@@ -794,6 +794,14 @@ function alignBottom(){var devs=getSelectedDevices();if(devs.length<2)return;var
 function alignCenterV(){var devs=getSelectedDevices();if(devs.length<2)return;var avgY=devs.reduce(function(s,d){return s+d.y;},0)/devs.length;devs.forEach(function(d){d.y=avgY;});saveConfig();renderPlanMarkers(getCurrentFloor().floor,getCurrentFloor().idx);}
 function distributeH(){var devs=getSelectedDevices();if(devs.length<3)return;devs.sort(function(a,b){return a.x-b.x;});var minX=devs[0].x;var maxX=devs[devs.length-1].x;var step=(maxX-minX)/(devs.length-1);devs.forEach(function(d,i){d.x=minX+step*i;});saveConfig();renderPlanMarkers(getCurrentFloor().floor,getCurrentFloor().idx);}
 function distributeV(){var devs=getSelectedDevices();if(devs.length<3)return;devs.sort(function(a,b){return a.y-b.y;});var minY=devs[0].y;var maxY=devs[devs.length-1].y;var step=(maxY-minY)/(devs.length-1);devs.forEach(function(d,i){d.y=minY+step*i;});saveConfig();renderPlanMarkers(getCurrentFloor().floor,getCurrentFloor().idx);}
+/**
+ * Формирует HTML-строку иконки для отображения.
+ * Возвращает резервный маркер при отсутствии иконки.
+ * Поддерживает виды emoji, mfd и url.
+ * @param icon объект иконки
+ * @param size размер иконки
+ * @returns HTML-строка иконки
+ */
 function iconHtml(icon,size){if(!icon)return'<span style="font-size:'+size+';line-height:1">📄</span>';if(icon.kind==='emoji')return'<span style="font-size:'+size+';line-height:1">'+esc(icon.value)+'</span>';var u='';if(icon.kind==='mfd'){var n=safeMfdName(icon.value);if(!n)return'<span style="font-size:'+size+';line-height:1">📄</span>';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(icon.value));if(!u)return'<span style="font-size:'+size+';line-height:1">📄</span>';}return'<span class="im" style="width:'+size+';height:'+size+';background-color:currentColor;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 function openFloorIconModal(fIdx){iconTarget={type:'floor',idx:fIdx};pickerIcon=config.floors[fIdx].icon||null;pickerTab='emoji';$('pickerTitle').textContent='Иконка этажа: '+config.floors[fIdx].name;openIconPicker();}
 function openLayerIconModal(fIdx,lIdx){iconTarget={type:'layer',fIdx:fIdx,lIdx:lIdx};var l=config.floors[fIdx].layers[lIdx];pickerIcon=l.icon||null;pickerTab='emoji';$('pickerTitle').textContent='Иконка слоя: '+l.name;openIconPicker();}
@@ -1012,6 +1020,14 @@ function closeSettingsModal(){iconOpId++;$('settingsModal').classList.remove('ac
  * @returns объект настроек панели
  */
 function getBar(t){return(t==='floor'?config.floorBar:config.layerBar)||barDefaults();}
+/**
+ * Формирует HTML-строку иконки панели.
+ * Возвращает пустую строку при отсутствии иконки.
+ * Поддерживает виды emoji, mfd и url.
+ * @param icon объект иконки
+ * @param h размер иконки
+ * @returns HTML-строка иконки
+ */
 function barIconHtml(icon,h){if(!icon)return'';if(icon.kind==='emoji')return'<span style="font-size:'+h+';line-height:1">'+esc(icon.value)+'</span>';var u='';if(icon.kind==='mfd'){var n=safeMfdName(icon.value);if(!n)return'';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(icon.value));if(!u)return'';}return'<span class="im" style="width:'+h+';height:'+h+';background-color:currentColor;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 function updateBarIconPreview(){$('barIconPreview').innerHTML=barIcon?barIconHtml(barIcon,'28px'):'';}
 function openBarDisk(){iconOpId++;slotTarget='__bar';$('barIconInput').click();}
@@ -1151,7 +1167,23 @@ vd.appendChild(ln);
 }
 });
 }
+/**
+ * Формирует HTML-строку слота иконки.
+ * Возвращает резервный маркер при отсутствии слота.
+ * Поддерживает виды emoji, mfd и url.
+ * @param slot объект слота иконки
+ * @param color цвет иконки
+ * @returns HTML-строка слота иконки
+ */
 function slotHtml(slot,color){if(!slot)return'<span class="mi">•</span>';if(slot.kind==='emoji')return'<span class="mi">'+esc(slot.value)+'</span>';var u='';if(slot.kind==='mfd'){var n=safeMfdName(slot.value);if(!n)return'<span class="mi">•</span>';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(slot.value));if(!u)return'<span class="mi">•</span>';}return'<span class="im" style="width:100%;height:100%;background-color:'+safeColor(color,'#fff')+';-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
+/**
+ * Формирует HTML-строку превью слота иконки.
+ * Возвращает резервный символ при отсутствии слота.
+ * Поддерживает виды emoji, mfd и url.
+ * Использует фиксированные размеры 28x28 пикселей.
+ * @param slot объект слота иконки
+ * @returns HTML-строка превью слота
+ */
 function previewSlot(slot){if(!slot)return'•';if(slot.kind==='emoji')return'<span style="font-size:22px">'+esc(slot.value)+'</span>';var u='';if(slot.kind==='mfd'){var n=safeMfdName(slot.value);if(!n)return'•';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(slot.value));if(!u)return'•';}return'<span class="im" style="width:28px;height:28px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
 function buildMarker(dev,stateVal){var ic=dev.icon||defaultIcon(dev.objType);var key=getStateKey(dev,stateVal);
 var m=document.createElement('div');m.className='marker';m.dataset.devId=dev.id;m.style.left=coordDef(dev.x)+'%';m.style.top=coordDef(dev.y)+'%';m.style.width=(ic.size||48)+'px';m.style.height=(ic.size||48)+'px';m.style.opacity=ic.opacity!=null?ic.opacity:1;
