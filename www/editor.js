@@ -1,4 +1,10 @@
 'use strict';
+/**
+ * Возвращает DOM-элемент по идентификатору через document.getElementById.
+ * Может вернуть null, если элемент не найден.
+ * @param id идентификатор элемента
+ * @returns DOM-элемент или null
+ */
 function $(id){return document.getElementById(id);}
 var config=null,currentFloorId=null,currentLayerId=null,liveStates={};
 var allIoBrokerObjects=null,ioBrokerTree=null,expandedPaths=new Set(),objectTreeContext=null;
@@ -64,6 +70,12 @@ function coordDef(v){return typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10
  * @returns исходное значение если URL валиден, иначе пустая строка
  */
 function safeUrl(value){if(typeof value!=='string')return'';if(/^\/uploads\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/floorplan-visualizer\/[A-Za-z0-9._-]+$/i.test(value))return value;if(/^\/icons-mfd-png\/[A-Za-z0-9._-]+\.png$/i.test(value))return value;return'';}
+/**
+ * Формирует абсолютный URL изображения для порта презентации.
+ * Возвращает пустую строку для отсутствующего или пустого значения.
+ * @param url относительный URL изображения
+ * @returns абсолютный URL изображения или пустая строка
+ */
 function imageUrl(url){if(!url)return'';var presPort=config?.presentationPort||8084;return'http://'+location.hostname+':'+presPort+url;}
 /**
  * Проверяет, является ли значение безопасным именем MFD-иконки.
@@ -87,7 +99,18 @@ function jsHtmlSafe(s){var js=String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"
  * @returns массив частей строки или пустой массив
  */
 function splitKeep(v){v=String(v==null?'':v);if(v==='')return[];return v.split(',');}
+/**
+ * Читает свойство value DOM-элемента по идентификатору.
+ * @param id идентификатор элемента
+ * @returns значение свойства value элемента
+ */
 function gv(id){return $(id).value;}
+/**
+ * Устанавливает свойство value DOM-элемента по идентификатору.
+ * Изменяет DOM-элемент.
+ * @param id идентификатор элемента
+ * @param v значение для записи в свойство value
+ */
 function sv(id,v){$(id).value=v;}
 
 // Socket.IO connection to Web Adapter (ioBroker standard)
@@ -474,6 +497,11 @@ function normalizeType(t){if(t==='value_read'||t==='value_write'||t==='value')re
  * @returns true если тип равен 'value', иначе false
  */
 function isValue(t){return t==='value';}
+/**
+ * Возвращает набор слотов иконки в зависимости от типа устройства.
+ * Для value-типа возвращает слоты min/norm/max, для остальных — on/off.
+ * @returns объект со слотами иконки и их подписями
+ */
 function iconStates(){return isValue(gv('deviceObjType'))?[{k:'min',l:'Тревога мин'},{k:'norm',l:'Норма'},{k:'max',l:'Тревога макс'}]:[{k:'on',l:'Вкл'},{k:'off',l:'Выкл'}];}
 /**
  * Возвращает цвет по ключу состояния устройства.
@@ -482,6 +510,14 @@ function iconStates(){return isValue(gv('deviceObjType'))?[{k:'min',l:'Трев�
  * @returns цвет в формате HEX
  */
 function defColor(k){return{on:'#0cbaba',off:'#7f8c8d',min:'#e74c3c',norm:'#2ecc71',max:'#e74c3c'}[k]||'#000';}
+/**
+ * Определяет ключ состояния устройства для отображения.
+ * Для типа value использует warnBelow/warnAbove и возвращает min/norm/max.
+ * Для остальных типов возвращает on/off в зависимости от значения.
+ * @param dev объект устройства
+ * @param v значение состояния
+ * @returns ключ состояния (min, norm, max, on или off)
+ */
 function getStateKey(dev,v){if(isValue(dev.objType)){var n=parseFloat(v);if(!isNaN(n)){if(dev.warnBelow!==''&&dev.warnBelow!=null&&n<+dev.warnBelow)return'min';if(dev.warnAbove!==''&&dev.warnAbove!=null&&n>+dev.warnAbove)return'max';}return'norm';}return v?'on':'off';}
 /**
  * Возвращает набор слотов иконки для типа устройства.
@@ -744,6 +780,11 @@ updateSelectionVisuals();updateAlignPanel();
 function clearSelection(){selectedDevices.clear();updateSelectionVisuals();updateAlignPanel();}
 function updateSelectionVisuals(){document.querySelectorAll('.marker').forEach(function(m){var id=m.dataset.devId;if(selectedDevices.has(id))m.classList.add('selected');else m.classList.remove('selected');});}
 function updateAlignPanel(){var p=$('alignPanel');if(selectedDevices.size>=2){p.classList.add('active');$('alignCount').textContent=selectedDevices.size;}else{p.classList.remove('active');}}
+/**
+ * Возвращает выбранные устройства текущего этажа и слоя.
+ * Возвращает пустой массив, если текущий этаж или слой отсутствует.
+ * @returns массив выбранных устройств
+ */
 function getSelectedDevices(){var cur=getCurrentFloor();if(!cur)return[];var layer=cur.floor.layers.find(function(l){return l.id===currentLayerId;});if(!layer)return[];return layer.devices.filter(function(d){return selectedDevices.has(d.id);});}
 function alignLeft(){var devs=getSelectedDevices();if(devs.length<2)return;var minX=Math.min.apply(null,devs.map(function(d){return d.x;}));devs.forEach(function(d){d.x=minX;});saveConfig();renderPlanMarkers(getCurrentFloor().floor,getCurrentFloor().idx);}
 function alignRight(){var devs=getSelectedDevices();if(devs.length<2)return;var maxX=Math.max.apply(null,devs.map(function(d){return d.x;}));devs.forEach(function(d){d.x=maxX;});saveConfig();renderPlanMarkers(getCurrentFloor().floor,getCurrentFloor().idx);}
@@ -1017,6 +1058,11 @@ lockEl.remove();
 }
 });
 }
+/**
+ * Собирает уникальные идентификаторы состояний устройств текущего слоя.
+ * Возвращает пустой массив, если текущий этаж или слой отсутствует.
+ * @returns массив уникальных идентификаторов состояний
+ */
 function collectStates(){var ids=[];var cur=getCurrentFloor();if(!cur)return ids;(cur.floor.layers||[]).forEach(function(l){(l.devices||[]).forEach(function(d){(d.stateIds||[]).forEach(function(s){if(s&&ids.indexOf(s)<0)ids.push(s);});});});return ids;}
 function startLive(){stopLive();pollLive();checkLocks();liveTimer=setInterval(function(){pollLive();checkLocks();},2000);}
 function stopLive(){if(liveTimer){clearInterval(liveTimer);liveTimer=null;}}
