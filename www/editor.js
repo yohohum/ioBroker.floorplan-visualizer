@@ -1269,6 +1269,15 @@ function selectMfd(n){if(slotTarget==='__bar'){barIcon={kind:'mfd',value:n};upda
 $('diskIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var opId=++iconOpId;var opSlotTarget=slotTarget;var opDevice=editingDevice;var r=new FileReader();r.onerror=function(){if(opId!==iconOpId)return;showDebug('Ошибка чтения файла');};r.onload=function(e){if(opId!==iconOpId)return;if(slotTarget!==opSlotTarget)return;var fileName='icon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(opId!==iconOpId)return;if(slotTarget!==opSlotTarget)return;if(!opDevice||editingDevice!==opDevice)return;var iconUrl='/floorplan-visualizer/'+fileName;if(slotTarget==='__bar'){barIcon={kind:'url',value:iconUrl};updateBarIconPreview();}else if(slotTarget&&editingDevice){if(!editingDevice.icon.slots)editingDevice.icon.slots={};editingDevice.icon.slots[slotTarget]={kind:'url',value:iconUrl};buildIconUI();}}).catch(function(){if(opId!==iconOpId)return;showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f);this.value=''});
 $('barIconInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var opId=++iconOpId;var opSlotTarget=slotTarget;var r=new FileReader();r.onerror=function(){if(opId!==iconOpId)return;showDebug('Ошибка чтения файла');};r.onload=function(e){if(opId!==iconOpId)return;if(slotTarget!==opSlotTarget)return;var fileName='baricon_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(opId!==iconOpId)return;if(slotTarget!==opSlotTarget)return;barIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updateBarIconPreview();}).catch(function(){if(opId!==iconOpId)return;showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f);this.value=''});
 $('floorEditImageInput').addEventListener('change',function(){handleFloorEditImage(this);});
+/**
+ * Строит дерево объектов ioBroker по сегментам идентификаторов.
+ * Для каждого объекта проходит по сегментам obj.id, разделённым точками,
+ * создаёт отсутствующие промежуточные узлы и записывает исходный объект в leaf конечного узла.
+ * Исходные объекты используются как значения leaf, не копируются.
+ * При совпадающих ID значение leaf перезаписывается последним объектом.
+ * @param o массив объектов с идентификаторами id
+ * @returns корневой узел дерева
+ */
 function buildIoBrokerTree(o){var r={children:{},leaf:null};o.forEach(function(obj){var p=obj.id.split('.');var n=r;for(var i=0;i<p.length;i++){var k=p[i];if(!n.children[k])n.children[k]={children:{},leaf:null};n=n.children[k];if(i===p.length-1)n.leaf=obj;}});return r;}
 /**
  * Рекурсивно считает количество листьев в дереве объектов.
@@ -1306,6 +1315,15 @@ function expandPathTo(id){var p=id.split('.');var a='';for(var i=0;i<p.length-1;
 function openObjectTree(t,i){objectTreeContext={target:t,extraIndex:i};allIoBrokerObjects=null;ioBrokerTree=null;$('treeModal').classList.add('active');sv('treeSearch','');var cur=getTreeCurrentId();if(cur)expandPathTo(cur);else expandedPaths.clear();loadIoBrokerObjects();}
 function closeTreeModal(){$('treeModal').classList.remove('active');objectTreeContext=null;}
 function loadIoBrokerObjects(){var calls=[socketCall('getObjectView','system','state',{startkey:'',endkey:'\uFFFF'})];['device','channel'].forEach(function(t){calls.push(socketCall('getObjectView','system',t,{startkey:'',endkey:'\uFFFF'}).catch(function(){return{rows:[]};}));});Promise.all(calls).then(function(results){var all=[];results.forEach(function(d){var rows=d.rows||[];rows.forEach(function(r){var o=r.value||{};o.id=o.id||r.id||o._id||'';o.name=o.name||(o.common&&o.common.name)||'';all.push(o);});});allIoBrokerObjects=all;socketCall('getObjectView','system','enum',{startkey:'',endkey:'\uFFFF'}).then(function(ed){var erows=ed.rows||[];var rooms={},funcs={};erows.forEach(function(re){var e=re.value||{};var eid=e._id||e.id||re.id||'';if(eid.indexOf('enum.rooms.')===0)rooms[eid]=e;else if(eid.indexOf('enum.functions.')===0)funcs[eid]=e;});allIoBrokerObjects.forEach(function(o){o.room=enumMatch(rooms,o.id);o.func=enumMatch(funcs,o.id);});ioBrokerTree=buildIoBrokerTree(allIoBrokerObjects);renderObjectTree();}).catch(function(){ioBrokerTree=buildIoBrokerTree(allIoBrokerObjects);renderObjectTree();});}).catch(function(){$('objectTree').innerHTML='<div class="tl">Ошибка</div>';});}
+/**
+ * Ищет перечисления, в которых id является участником или дочерним объектом участника.
+ * Перебирает значения объекта list, пропускает записи без common.members.
+ * Считает совпадением точное равенство id === member или принадлежность к ветви member + '.'.
+ * Возвращает имена совпавших перечислений через ', '.
+ * @param list объект перечислений с common.members и, возможно, common.name
+ * @param id идентификатор объекта ioBroker
+ * @returns строка с именами совпавших перечислений либо пустая строка
+ */
 function enumMatch(list,id){if(!list)return'';var names=[];for(var k in list){var e=list[k];if(!e||!e.common||!e.common.members)continue;if(e.common.members.some(function(x){return id===x||id.indexOf(x+'.')===0;}))names.push(typeof e.common.name==='object'?(e.common.name.ru||e.common.name.en||e.common.name.de||k):(e.common.name||k));}return names.join(', ');}
 function filterTree(){renderObjectTree();}
 function selectObject(id){if(!objectTreeContext)return;if(objectTreeContext.target==='main')sv('deviceId',id);else setExtraIdValue(objectTreeContext.extraIndex,id);closeTreeModal();}
