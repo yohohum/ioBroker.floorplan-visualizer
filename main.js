@@ -16,66 +16,66 @@ const os = require('os');
 const { validateConfig, sanitizeConfig, getDefaultConfig } = require('./lib/configValidator');
 
 /**
- * @typedef {Object} FloorConfig
- * @property {string} id
- * @property {string} name
- * @property {string} [slug]
- * @property {string} [image]
- * @property {Object} [icon]
- * @property {Array<LayerConfig>} [layers]
- * @property {Array<GuideConfig>} [guides]
+ * @typedef {object} FloorConfig
+ * @property {string} id - Уникальный идентификатор этажа.
+ * @property {string} name - Человекочитаемое название этажа.
+ * @property {string} [slug] - URL-безопасный идентификатор этажа.
+ * @property {string} [image] - Путь к фоновому изображению этажа.
+ * @property {object} [icon] - Иконка этажа (объект со структурой {kind, value}).
+ * @property {Array<LayerConfig>} [layers] - Список слоёв этажа.
+ * @property {Array<GuideConfig>} [guides] - Список направляющих этажа.
  */
 
 /**
- * @typedef {Object} LayerConfig
- * @property {string} id
- * @property {string} name
- * @property {Object} [icon]
- * @property {Array<DeviceConfig>} [devices]
+ * @typedef {object} LayerConfig
+ * @property {string} id - Уникальный идентификатор слоя.
+ * @property {string} name - Название слоя.
+ * @property {object} [icon] - Иконка слоя (объект со структурой {kind, value}).
+ * @property {Array<DeviceConfig>} [devices] - Список устройств на слое.
  */
 
 /**
- * @typedef {Object} DeviceConfig
- * @property {string} id
- * @property {string} name
- * @property {string} objType
- * @property {Array<string>} stateIds
- * @property {number} x
- * @property {number} y
- * @property {boolean} [locked]
- * @property {number} [lockedUntil]
- * @property {Object} [icon]
- * @property {Object} [valueFont]
- * @property {Object} [nameFont]
- * @property {boolean} [showValue]
- * @property {boolean} [showName]
- * @property {Array<string>} [prefixes]
- * @property {Array<string>} [postfixes]
- * @property {number} [warnBelow]
- * @property {number} [warnAbove]
+ * @typedef {object} DeviceConfig
+ * @property {string} id - Уникальный внутренний идентификатор устройства.
+ * @property {string} name - Человекочитаемое название устройства.
+ * @property {string} objType - Тип устройства ('switch', 'indicator', 'value').
+ * @property {Array<string>} stateIds - Массив идентификаторов ioBroker-состояний устройства.
+ * @property {number} x - Горизонтальная координата устройства в процентах (0-100).
+ * @property {number} y - Вертикальная координата устройства в процентах (0-100).
+ * @property {boolean} [locked] - Флаг блокировки устройства от перемещения.
+ * @property {number} [lockedUntil] - Время истечения блокировки (Unix timestamp).
+ * @property {object} [icon] - Иконка устройства (объект с настройками размеров, цветов и слотов).
+ * @property {object} [valueFont] - Настройки шрифта для отображения значения.
+ * @property {object} [nameFont] - Настройки шрифта для отображения названия.
+ * @property {boolean} [showValue] - Флаг отображения значения устройства.
+ * @property {boolean} [showName] - Флаг отображения названия устройства.
+ * @property {Array<string>} [prefixes] - Массив префиксов к значениям состояний.
+ * @property {Array<string>} [postfixes] - Массив постфиксов к значениям состояний.
+ * @property {number} [warnBelow] - Пороговое значение ниже которого состояние считается критическим минимумом.
+ * @property {number} [warnAbove] - Пороговое значение выше которого состояние считается критическим максимумом.
  */
 
 /**
- * @typedef {Object} GuideConfig
- * @property {string} id
- * @property {'h'|'v'} type
- * @property {number} position
+ * @typedef {object} GuideConfig
+ * @property {string} id - Уникальный идентификатор направляющей.
+ * @property {'h'|'v'} type - Ориентация направляющей ('h' — горизонтальная, 'v' — вертикальная).
+ * @property {number} position - Позиция направляющей в процентах (0-100).
  */
 
 /**
- * @typedef {Object} BarConfig
- * @property {number} height
- * @property {number} width
- * @property {number} gap
- * @property {number} radius
- * @property {'h'|'v'} orient
- * @property {'top'|'bottom'|'left'|'right'} position
- * @property {'center'|'left'|'right'} align
- * @property {'left'|'center'|'right'} textAlign
- * @property {Object} [icon]
- * @property {'left'|'right'} iconPos
- * @property {Object} active
- * @property {Object} inactive
+ * @typedef {object} BarConfig
+ * @property {number} height - Высота панели этажа или слоя.
+ * @property {number} width - Ширина панели этажа или слоя.
+ * @property {number} gap - Отступ между элементами панели.
+ * @property {number} radius - Скругление углов панели.
+ * @property {'h'|'v'} orient - Ориентация панели ('h' — горизонтальная, 'v' — вертикальная).
+ * @property {'top'|'bottom'|'left'|'right'} position - Положение панели.
+ * @property {'center'|'left'|'right'} align - Выравнивание элементов панели.
+ * @property {'left'|'center'|'right'} textAlign - Выравнивание текста на панели.
+ * @property {object} [icon] - Иконка панели (опционально).
+ * @property {'left'|'right'} iconPos - Позиция иконки на панели.
+ * @property {object} active - Стили активного состояния панели (объект с bg, border, font).
+ * @property {object} inactive - Стили неактивного состояния панели (объект с bg, border, font).
  */
 
 class FloorplanVisualizer extends utils.Adapter {
