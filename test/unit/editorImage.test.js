@@ -578,7 +578,7 @@ describe('editor.js - image save & /uploads/ migration', function () {
     });
 
     it('floorEditImageInput: change handler registered', function () {
-        const { sandbox } = createSandbox();
+        createSandbox();
         // All addEventListener('change', ...) calls register on the same fakeEl,
         // so there may be multiple change handlers. Verify at least one exists.
         assert.isArray(fakeEl._listeners.change, 'change listeners array exists');
@@ -648,7 +648,7 @@ describe('editor.js - image save & /uploads/ migration', function () {
     });
 
     it('loadMfdIcons: использует порт презентационного сервера (8084 по умолчанию)', function () {
-        const { sandbox } = createSandbox();
+        createSandbox();
         // fetch never resolves in test env, but we can check the source code
         const editorSrc = fs.readFileSync(EDITOR_PATH, 'utf8');
         assert.include(

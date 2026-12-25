@@ -190,7 +190,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('passes one argument to socket.emit in order, callback last', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
 
         let captured = null;
@@ -217,7 +217,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('passes two arguments in order', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
 
         let captured = null;
@@ -355,7 +355,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('socketWriteFile64: один раз при синхронном callback и исключении в emit', async function () {
-        const { sandbox, socket, emits } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
@@ -380,7 +380,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('uses same filename for writeFile and pickerIcon.value', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
 
         let writeFileArgs = null;
@@ -1140,8 +1140,7 @@ describe('editor.js - socketCall() behavior', function () {
             return inst;
         };
 
-        let writeFileCb = null;
-        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', () => {});
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1192,8 +1191,7 @@ describe('editor.js - socketCall() behavior', function () {
             return inst;
         };
 
-        let writeFileCb = null;
-        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', () => {});
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1243,8 +1241,7 @@ describe('editor.js - socketCall() behavior', function () {
             return inst;
         };
 
-        let writeFileCb = null;
-        socket.once('sendTo', (...args) => { writeFileCb = args[3]; });
+        socket.once('sendTo', () => {});
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -2077,7 +2074,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('saves all arguments while waiting for connection and sends them after auth', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         sandbox.connectSocket(); // state = connecting, not yet authed
 
         let captured = null;
@@ -2102,7 +2099,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('rejects on unsuccessful authentication, no recursion', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
 
         let getStateEmits = 0;
@@ -2150,7 +2147,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('disconnect does not leave a Promise waiting forever', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
@@ -2169,7 +2166,7 @@ describe('editor.js - socketCall() behavior', function () {
     });
 
     it('reconnect restores authorization and allows a new request', async function () {
-        const { sandbox, socket, clock } = createSandbox();
+        const { sandbox, socket } = createSandbox();
         const conn = beginConnect(sandbox, socket);
         conn.auth(true);
 
@@ -2596,8 +2593,6 @@ describe('editor.js - initAutoAuth() behavior', function () {
         socket.emit('connect');
 
         await Promise.resolve();
-
-        const initialConnectCount = sandbox.emits.filter(e => e.event === 'connect').length;
 
         socket.emit('disconnect');
 
