@@ -21,6 +21,11 @@ var DEF_NF={family:'Arial',weight:'400',size:'12px',color:'#fff',bgColor:'transp
 var FONTS=['Arial','Arial Black','Verdana','Tahoma','Trebuchet MS','Segoe UI','Roboto','Open Sans','Lato','Montserrat','Times New Roman','Georgia','Garamond','Courier New','Lucida Console','Impact','Comic Sans MS'];
 var WEIGHTS=[['300','Light (300)'],['400','Regular (400)'],['500','Medium (500)'],['600','SemiBold (600)'],['700','Bold (700)']];
 var emojiGroups={'Освещение':['💡','🔆','💫','🕯️','✨'],'Розетки':['🔌','⚡','🔋'],'Климат':['🌡️','💧','❄️'],'Безопасность':['🔒','📹','🚪'],'Мультимедиа':['🔊','📻','📺']};
+/**
+ * Показывает отладочное сообщение в баннере #debugBanner.
+ * Если элемент найден, делает его видимым (display='block') и записывает сообщение m в textContent.
+ * @param m сообщение для отображения
+ */
 function showDebug(m){var b=$('debugBanner');if(b){b.style.display='block';b.textContent=m;}}
 window.addEventListener('error',function(e){showDebug('JS: '+e.message+' ('+e.lineno+')');});
 /**
@@ -855,8 +860,20 @@ function openIconPicker(){$('iconPickerModal').classList.add('active');renderPic
  * Удаляет класс active у #iconPickerModal и сбрасывает iconTarget и pickerIcon в null.
  */
 function closeIconPicker(){$('iconPickerModal').classList.remove('active');iconTarget=null;pickerIcon=null;}
+/**
+ * Активирует вкладку пикера иконок, соответствующую текущему pickerTab.
+ * Находит все элементы .picker-tab и переключает класс active
+ * в зависимости от совпадения t.dataset.tab со значением pickerTab.
+ */
 function renderPickerTabs(){document.querySelectorAll('.picker-tab').forEach(function(t){t.classList.toggle('active',t.dataset.tab===pickerTab);});}
 function switchPickerTab(tab){pickerTab=tab;renderPickerTabs();renderPickerContent();if(tab==='mfd'&&!allMfdIcons)loadMfdIcons();}
+/**
+ * Обновляет предварительный просмотр выбранной иконки.
+ * При наличии pickerIcon формирует HTML через iconHtml и показывает значение pickerIcon.value
+ * (для emoji и MFD) или текст 'файл' (для остальных вариантов).
+ * При отсутствии выбранной иконки показывает '📄' и 'не выбрано'.
+ * Обновляет элементы #pickerPreviewBox и #pickerPreviewName.
+ */
 function updatePickerPreview(){var box=$('pickerPreviewBox');var name=$('pickerPreviewName');if(pickerIcon){box.innerHTML=iconHtml(pickerIcon,'40px');name.textContent=pickerIcon.kind==='emoji'?pickerIcon.value:(pickerIcon.kind==='mfd'?pickerIcon.value:'файл');}else{box.innerHTML='📄';name.textContent='не выбрано';}}
 function renderPickerContent(){var c=$('pickerContent');
 if(pickerTab==='emoji'){var h='<div class="ip">';for(var g in emojiGroups){h+='<div style="grid-column:1/-1;font-weight:500;color:var(--p);padding:4px 0;border-bottom:1px solid var(--ov)">'+g+'</div>';emojiGroups[g].forEach(function(e){h+='<div class="io" onclick="pickPickerEmoji(\''+e+'\')"><div class="ipv">'+e+'</div></div>';});}h+='</div>';c.innerHTML=h;}
@@ -870,7 +887,21 @@ function clearPickerIcon(){pickerOpId++;pickerIcon=null;updatePickerPreview();ap
 function renderPickerMfd(icons){var s=gv('pickerMfdSearch').toLowerCase().trim();var f=icons.filter(function(n){return!s||n.indexOf(s)!==-1;});var p=$('pickerMfdPalette');if(!p)return;if(!f.length){p.innerHTML='<div class="tl">Нет</div>';return;}var h='';f.forEach(function(n){var sn=safeMfdName(n);if(!sn)return;var u=mfdBaseUrl+sn+'.png'+CACHE_BUSTER;var sel=pickerIcon&&pickerIcon.kind==='mfd'&&pickerIcon.value===sn?' style="background:var(--pc);border-color:var(--p)"':'';h+='<div class="io"'+sel+' onclick="pickPickerMfd(\''+jsHtmlSafe(sn)+'\')"><div class="ipv"><span class="im" style="width:32px;height:32px;background-color:#000;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span></div><div class="in">'+esc(n)+'</div></div>';});p.innerHTML=h;}
 function filterPickerMfd(){if(allMfdIcons)renderPickerMfd(allMfdIcons);}
 $('pickerFileInput').addEventListener('change',function(){var f=this.files[0];if(!f)return;var r=new FileReader();var target=iconTarget;var targetId=null;var floorId=null;if(target&&target.type==='floor'&&config.floors[target.idx])targetId=config.floors[target.idx].id;else if(target&&target.type==='layer'&&config.floors[target.fIdx]&&config.floors[target.fIdx].layers[target.lIdx]){targetId=config.floors[target.fIdx].layers[target.lIdx].id;floorId=config.floors[target.fIdx].id;}var opId=++pickerOpId;r.onerror=function(){if(opId!==pickerOpId)return;if(!target||iconTarget!==target)return;showDebug('Ошибка чтения файла');};r.onload=function(e){if(opId!==pickerOpId)return;var base64=e.target.result.split(',')[1];var fileName='picker_'+Date.now()+'.png';if(!target||(target.type==='floor'&&!targetId)||(target.type==='layer'&&(!targetId||!floorId)))return;socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(opId!==pickerOpId)return;if(!target||iconTarget!==target)return;var targetObj=null;if(target.type==='floor'){for(var i=0;i<config.floors.length;i++){if(config.floors[i].id===targetId){targetObj=config.floors[i];break;}}if(!targetObj)return;}else if(target.type==='layer'){var fl=null;for(var j=0;j<config.floors.length;j++){if(config.floors[j].id===floorId){fl=config.floors[j];break;}}if(!fl)return;targetObj=null;for(var k=0;k<fl.layers.length;k++){if(fl.layers[k].id===targetId){targetObj=fl.layers[k];break;}}if(!targetObj)return;}pickerIcon={kind:'url',value:'/floorplan-visualizer/'+fileName};updatePickerPreview();targetObj.icon=pickerIcon;saveConfig(renderFloorWorkspace);}).catch(function(){if(opId!==pickerOpId)return;if(!target||iconTarget!==target)return;showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f);this.value='';});
+/**
+ * Возвращает настройки панели этажа.
+ * Если config.floorBar существует и у него пустой textAlign, записывает 'left'
+ * непосредственно в объект config.floorBar. При отсутствии config.floorBar
+ * используется объект из barDefaults().
+ * @returns объект настроек панели этажа
+ */
 function floorBarSettings(){var s=config.floorBar||barDefaults();if(!s.textAlign)s.textAlign='left';return s;}
+/**
+ * Возвращает настройки панели слоя.
+ * Если config.layerBar существует и у него пустой textAlign, записывает 'left'
+ * непосредственно в объект config.layerBar. При отсутствии config.layerBar
+ * используется объект из barDefaults().
+ * @returns объект настроек панели слоя
+ */
 function layerBarSettings(){var s=config.layerBar||barDefaults();if(!s.textAlign)s.textAlign='left';return s;}
 function renderFloorTabs(){
 var c=$('fte');var h='';
@@ -1081,6 +1112,12 @@ function getBar(t){return(t==='floor'?config.floorBar:config.layerBar)||barDefau
  * @returns HTML-строка иконки
  */
 function barIconHtml(icon,h){if(!icon)return'';if(icon.kind==='emoji')return'<span style="font-size:'+h+';line-height:1">'+esc(icon.value)+'</span>';var u='';if(icon.kind==='mfd'){var n=safeMfdName(icon.value);if(!n)return'';u=mfdBaseUrl+n+'.png';}else{u=imageUrl(safeUrl(icon.value));if(!u)return'';}return'<span class="im" style="width:'+h+';height:'+h+';background-color:currentColor;-webkit-mask-image:url('+u+');mask-image:url('+u+');"></span>';}
+/**
+ * Обновляет превью иконки панели.
+ * При наличии barIcon формирует HTML через barIconHtml(barIcon,'28px').
+ * При отсутствии barIcon записывает пустую строку.
+ * Обновляет innerHTML элемента #barIconPreview.
+ */
 function updateBarIconPreview(){$('barIconPreview').innerHTML=barIcon?barIconHtml(barIcon,'28px'):'';}
 function openBarDisk(){iconOpId++;slotTarget='__bar';$('barIconInput').click();}
 function openBarMfd(){iconOpId++;slotTarget='__bar';openMfdPalette();}
