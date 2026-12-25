@@ -1140,7 +1140,6 @@ describe('editor.js - socketCall() behavior', function () {
             return inst;
         };
 
-        socket.once('sendTo', () => {});
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1191,7 +1190,6 @@ describe('editor.js - socketCall() behavior', function () {
             return inst;
         };
 
-        socket.once('sendTo', () => {});
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
@@ -1241,7 +1239,6 @@ describe('editor.js - socketCall() behavior', function () {
             return inst;
         };
 
-        socket.once('sendTo', () => {});
         const changeCb = fakeEl._listeners.change[0];
         changeCb.call(fakeEl, { target: { files: [fakeEl.files[0]] } });
 
