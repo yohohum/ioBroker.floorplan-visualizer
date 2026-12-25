@@ -1092,7 +1092,15 @@ function addLayer(fIdx){var n=prompt('Название слоя:','Новый с
 function renameLayer(fIdx,lIdx){openLayerEditModal(fIdx,lIdx);}
 function removeLayer(fIdx,lId,e){if(e)e.stopPropagation();if(!confirm('Удалить слой?'))return;var f=config.floors[fIdx];var i=f.layers.findIndex(function(l){return l.id===lId;});if(i>=0)f.layers.splice(i,1);if(currentLayerId===lId)currentLayerId=null;saveConfig(renderFloorWorkspace);}
 function handleImageUpload(inp,fIdx){var f=inp.files[0];if(!f)return;var r=new FileReader();var floorId=(config&&config.floors&&config.floors[fIdx]&&config.floors[fIdx].id)||null;r.onerror=function(){showDebug('Ошибка чтения файла');};r.onload=function(e){var fileName='floor_'+fIdx+'_'+Date.now()+'.png';var base64=e.target.result.split(',')[1];socketWriteFile64('floorplan-visualizer',fileName,base64).then(function(){if(floorId&&config.floors&&config.floors.length>0){for(var i=0;i<config.floors.length;i++){if(config.floors[i].id===floorId){config.floors[i].image='/floorplan-visualizer/'+fileName;lastRenderedFloorId=null;saveConfig(renderFloorWorkspace);break;}}}}).catch(function(){showDebug('Ошибка сохранения файла');});};r.readAsDataURL(f)}
+/**
+ * Открывает модальное окно настроек и заполняет его поля значениями из конфигурации.
+ * Также заполняет поля настроек панелей, активирует окно и прокручивает его содержимое к началу.
+ */
 function openSettingsModal(){sv('screenBg',config.screenBg||'#f7f9fc');sv('planBg',config.planBg||'#2a2f36');sv('backdropRadius',config.backdropRadius!=null?config.backdropRadius:16);sv('scaleMode',config.scaleMode||'height');fillBarFields();$('settingsModal').classList.add('active');$('settingsModal').querySelector('.modal').scrollTop=0;}
+/**
+ * Закрывает модальное окно настроек.
+ * Увеличивает iconOpId и удаляет класс active у элемента #settingsModal.
+ */
 function closeSettingsModal(){iconOpId++;$('settingsModal').classList.remove('active');}
 /**
  * Возвращает настройки панели этажа или слоя.
