@@ -533,6 +533,13 @@ function defaultSlots(t){return isValue(t)?{min:{kind:'emoji',value:'⚠️'},no
  * @returns объект настроек иконки
  */
 function defaultIcon(t){var keys=isValue(t)?['min','norm','max']:['on','off'];var bg={},co={},bd={};keys.forEach(function(k){bg[k]='#fff';co[k]=defColor(k);bd[k]=defColor(k);});return{size:48,opacity:1,bg:bg,color:co,border:bd,slots:defaultSlots(t)};}
+/**
+ * Применяет настройки шрифта к DOM-элементу.
+ * Записывает fontFamily, fontWeight, fontSize и color в el.style.
+ * Если f.bgColor задан и не равен 'transparent', устанавливает backgroundColor.
+ * @param el DOM-элемент
+ * @param f объект настроек шрифта
+ */
 function applyFont(el,f){el.style.fontFamily=f.family;el.style.fontWeight=f.weight;el.style.fontSize=f.size;el.style.color=f.color;if(f.bgColor&&f.bgColor!=='transparent')el.style.backgroundColor=f.bgColor;}
 function fillFont(el,cur){cur=cur||'Arial';el.innerHTML='';var found=false;FONTS.forEach(function(f){var o=document.createElement('option');o.value=f;o.textContent=f;if(f===cur){o.selected=true;found=true;}el.appendChild(o);});if(!found){var o=document.createElement('option');o.value=cur;o.textContent=cur;o.selected=true;el.appendChild(o);}}
 function fillWeight(el,cur){cur=String(cur||'400');if(cur==='normal')cur='400';if(cur==='bold')cur='700';el.innerHTML='';WEIGHTS.forEach(function(w){var o=document.createElement('option');o.value=w[0];o.textContent=w[1];if(w[0]===cur)o.selected=true;el.appendChild(o);});}
@@ -777,6 +784,11 @@ if(e.shiftKey){if(selectedDevices.has(dev.id))selectedDevices.delete(dev.id);els
 else{selectedDevices.clear();selectedDevices.add(dev.id);}
 updateSelectionVisuals();updateAlignPanel();
 }
+/**
+ * Очищает выделение устройств.
+ * Вызывает updateSelectionVisuals() и updateAlignPanel() для обновления
+ * визуального выделения и панели выравнивания.
+ */
 function clearSelection(){selectedDevices.clear();updateSelectionVisuals();updateAlignPanel();}
 function updateSelectionVisuals(){document.querySelectorAll('.marker').forEach(function(m){var id=m.dataset.devId;if(selectedDevices.has(id))m.classList.add('selected');else m.classList.remove('selected');});}
 function updateAlignPanel(){var p=$('alignPanel');if(selectedDevices.size>=2){p.classList.add('active');$('alignCount').textContent=selectedDevices.size;}else{p.classList.remove('active');}}
@@ -806,6 +818,10 @@ function iconHtml(icon,size){if(!icon)return'<span style="font-size:'+size+';lin
 function openFloorIconModal(fIdx){iconTarget={type:'floor',idx:fIdx};pickerIcon=config.floors[fIdx].icon||null;pickerTab='emoji';$('pickerTitle').textContent='Иконка этажа: '+config.floors[fIdx].name;openIconPicker();}
 function openLayerIconModal(fIdx,lIdx){iconTarget={type:'layer',fIdx:fIdx,lIdx:lIdx};var l=config.floors[fIdx].layers[lIdx];pickerIcon=l.icon||null;pickerTab='emoji';$('pickerTitle').textContent='Иконка слоя: '+l.name;openIconPicker();}
 function openIconPicker(){$('iconPickerModal').classList.add('active');renderPickerTabs();renderPickerContent();updatePickerPreview();}
+/**
+ * Закрывает окно выбора иконки.
+ * Удаляет класс active у #iconPickerModal и сбрасывает iconTarget и pickerIcon в null.
+ */
 function closeIconPicker(){$('iconPickerModal').classList.remove('active');iconTarget=null;pickerIcon=null;}
 function renderPickerTabs(){document.querySelectorAll('.picker-tab').forEach(function(t){t.classList.toggle('active',t.dataset.tab===pickerTab);});}
 function switchPickerTab(tab){pickerTab=tab;renderPickerTabs();renderPickerContent();if(tab==='mfd'&&!allMfdIcons)loadMfdIcons();}
@@ -997,6 +1013,10 @@ chips+='</div>';});
 lsEl.innerHTML=chips;
 }
 function handlePlanClick(e){if(e.target.id==='pea'||e.target.id==='peaImg'||e.target.id==='planInner'){clearSelection();}}
+/**
+ * Отменяет стандартное контекстное меню браузера для события плана.
+ * @param e событие мыши (MouseEvent)
+ */
 function handlePlanContextMenu(e){e.preventDefault();}
 function selectLayer(id){
 currentLayerId=id;
@@ -1100,6 +1120,11 @@ lockEl.remove();
  */
 function collectStates(){var ids=[];var cur=getCurrentFloor();if(!cur)return ids;(cur.floor.layers||[]).forEach(function(l){(l.devices||[]).forEach(function(d){(d.stateIds||[]).forEach(function(s){if(s&&ids.indexOf(s)<0)ids.push(s);});});});return ids;}
 function startLive(){stopLive();pollLive();checkLocks();liveTimer=setInterval(function(){pollLive();checkLocks();},2000);}
+/**
+ * Останавливает периодический опрос live-состояний.
+ * Если liveTimer задан, вызывает clearInterval(liveTimer) и сбрасывает liveTimer в null.
+ * Если таймер отсутствует, ничего не делает.
+ */
 function stopLive(){if(liveTimer){clearInterval(liveTimer);liveTimer=null;}}
 function pollLive(){
 var changed=false;
@@ -1196,7 +1221,13 @@ if(dev.showValue!==false&&dev.stateIds&&dev.stateIds.length){var vd=document.cre
 dev.stateIds.forEach(function(sid,idx){var val=liveStates[sid];var pr=(dev.prefixes&&dev.prefixes[idx]!=null)?dev.prefixes[idx]:'';var po=(dev.postfixes&&dev.postfixes[idx]!=null)?dev.postfixes[idx]:'';var ln=document.createElement('span');ln.style.display='block';ln.textContent=pr+((val!==undefined&&val!==null)?val:'N/A')+po;vd.appendChild(ln);});m.appendChild(vd);}
 if(dev.showName!==false){var nm=document.createElement('span');nm.className='lbl lp-'+({bottom:'b',top:'t',right:'r',left:'l',overlay:'o'}[(dev.nameFont&&dev.nameFont.position)||'bottom']);nm.textContent=dev.name||'';applyFont(nm,dev.nameFont||DEF_NF);m.appendChild(nm);}
 return m;}
-var ctxMenuEl=null;function hideCtxMenu(){if(ctxMenuEl)ctxMenuEl.classList.remove('active');}
+var ctxMenuEl=null;
+/**
+ * Скрывает существующее контекстное меню.
+ * Если ctxMenuEl существует, удаляет у него класс active.
+ * Сам DOM-элемент не удаляется.
+ */
+function hideCtxMenu(){if(ctxMenuEl)ctxMenuEl.classList.remove('active');}
 function showCtxMenu(x,y,items){if(!ctxMenuEl){ctxMenuEl=document.createElement('div');ctxMenuEl.className='cm';document.body.appendChild(ctxMenuEl);document.addEventListener('click',hideCtxMenu);}ctxMenuEl.innerHTML='';items.forEach(function(it){var d=document.createElement('div');d.className='ci'+(it.danger?' d':'');d.textContent=it.label;d.onclick=function(e){e.stopPropagation();hideCtxMenu();it.action();};ctxMenuEl.appendChild(d);});ctxMenuEl.style.left=Math.min(x,innerWidth-190)+'px';ctxMenuEl.style.top=Math.min(y,innerHeight-140)+'px';ctxMenuEl.classList.add('active');}
 function renderPlanMarkers(floor,fIdx){var inner=document.querySelector('.plan-inner');if(!inner)return;inner.querySelectorAll('.marker').forEach(function(m){m.remove();});if(!currentLayerId)return;
 var layer=null,lIdx=-1;for(var i=0;i<floor.layers.length;i++)if(floor.layers[i].id===currentLayerId){layer=floor.layers[i];lIdx=i;break;}if(!layer)return;
