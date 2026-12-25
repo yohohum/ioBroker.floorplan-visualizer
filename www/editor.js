@@ -541,7 +541,24 @@ function defaultIcon(t){var keys=isValue(t)?['min','norm','max']:['on','off'];va
  * @param f объект настроек шрифта
  */
 function applyFont(el,f){el.style.fontFamily=f.family;el.style.fontWeight=f.weight;el.style.fontSize=f.size;el.style.color=f.color;if(f.bgColor&&f.bgColor!=='transparent')el.style.backgroundColor=f.bgColor;}
+/**
+ * Заполняет DOM-элемент вариантами шрифтов из перечня FONTS.
+ * При отсутствии `cur` используется 'Arial'.
+ * Если текущее значение отсутствует в FONTS, добавляет отдельную опцию с этим значением и выбирает её.
+ * Изменяет содержимое DOM-элемента.
+ * @param el DOM-элемент для заполнения
+ * @param cur текущее имя шрифта
+ */
 function fillFont(el,cur){cur=cur||'Arial';el.innerHTML='';var found=false;FONTS.forEach(function(f){var o=document.createElement('option');o.value=f;o.textContent=f;if(f===cur){o.selected=true;found=true;}el.appendChild(o);});if(!found){var o=document.createElement('option');o.value=cur;o.textContent=cur;o.selected=true;el.appendChild(o);}}
+/**
+ * Заполняет DOM-элемент вариантами начертания из перечня WEIGHTS.
+ * При отсутствии `cur` используется '400'.
+ * Нормализует 'normal' в '400', 'bold' в '700'.
+ * Добавляет только варианты из WEIGHTS; неизвестное значение `cur` не добавляется в список.
+ * Изменяет содержимое DOM-элемента.
+ * @param el DOM-элемент для заполнения
+ * @param cur текущее начертание
+ */
 function fillWeight(el,cur){cur=String(cur||'400');if(cur==='normal')cur='400';if(cur==='bold')cur='700';el.innerHTML='';WEIGHTS.forEach(function(w){var o=document.createElement('option');o.value=w[0];o.textContent=w[1];if(w[0]===cur)o.selected=true;el.appendChild(o);});}
 /**
  * Возвращает объект настроек панели этажа или слоя со значениями по умолчанию.
@@ -581,6 +598,11 @@ function screenBg(){return(config&&config.screenBg)||'#f7f9fc';}
  * @returns радиус подложки
  */
 function backdropRadius(){return(config&&config.backdropRadius!=null)?config.backdropRadius:16;}
+/**
+ * Применяет цвет фона страницы, фон элементов .pea и радиус скругления элементов .plan-inner.
+ * Использует настройки конфигурации и предусмотренные значения по умолчанию.
+ * Изменяет стили DOM-элементов.
+ */
 function applyScreenBg(){
 document.body.style.background=safeColor(screenBg(),'#f7f9fc');
 var peas=document.querySelectorAll('.pea');
@@ -790,7 +812,17 @@ updateSelectionVisuals();updateAlignPanel();
  * визуального выделения и панели выравнивания.
  */
 function clearSelection(){selectedDevices.clear();updateSelectionVisuals();updateAlignPanel();}
+/**
+ * Обновляет CSS-класс `selected` у элементов `.marker`.
+ * Ориентируется на глобальный набор `selectedDevices`: добавляет класс выбранным маркерам
+ * и удаляет у остальных. Изменяет DOM.
+ */
 function updateSelectionVisuals(){document.querySelectorAll('.marker').forEach(function(m){var id=m.dataset.devId;if(selectedDevices.has(id))m.classList.add('selected');else m.classList.remove('selected');});}
+/**
+ * Показывает панель #alignPanel, если выбрано не менее двух устройств, обновляя счётчик #alignCount.
+ * При меньшем количестве выбранных устройств скрывает панель.
+ * При скрытии панели счётчик не сбрасывается.
+ */
 function updateAlignPanel(){var p=$('alignPanel');if(selectedDevices.size>=2){p.classList.add('active');$('alignCount').textContent=selectedDevices.size;}else{p.classList.remove('active');}}
 /**
  * Возвращает выбранные устройства текущего этажа и слоя.
@@ -1228,6 +1260,17 @@ var ctxMenuEl=null;
  * Сам DOM-элемент не удаляется.
  */
 function hideCtxMenu(){if(ctxMenuEl)ctxMenuEl.classList.remove('active');}
+/**
+ * Создаёт контекстное меню при первом вызове и повторно использует созданный элемент.
+ * `x`, `y` — координаты позиционирования.
+ * `items` — массив пунктов с `label`, `action` и необязательным `danger`.
+ * При выборе пункта скрывает меню и вызывает его `action`.
+ * Позиционирует меню с ограничением координат через текущие размеры окна.
+ * Изменяет DOM и использует глобальную переменную `ctxMenuEl`.
+ * @param x координата X позиционирования
+ * @param y координата Y позиционирования
+ * @param items массив пунктов меню с полями label, action и необязательным danger
+ */
 function showCtxMenu(x,y,items){if(!ctxMenuEl){ctxMenuEl=document.createElement('div');ctxMenuEl.className='cm';document.body.appendChild(ctxMenuEl);document.addEventListener('click',hideCtxMenu);}ctxMenuEl.innerHTML='';items.forEach(function(it){var d=document.createElement('div');d.className='ci'+(it.danger?' d':'');d.textContent=it.label;d.onclick=function(e){e.stopPropagation();hideCtxMenu();it.action();};ctxMenuEl.appendChild(d);});ctxMenuEl.style.left=Math.min(x,innerWidth-190)+'px';ctxMenuEl.style.top=Math.min(y,innerHeight-140)+'px';ctxMenuEl.classList.add('active');}
 function renderPlanMarkers(floor,fIdx){var inner=document.querySelector('.plan-inner');if(!inner)return;inner.querySelectorAll('.marker').forEach(function(m){m.remove();});if(!currentLayerId)return;
 var layer=null,lIdx=-1;for(var i=0;i<floor.layers.length;i++)if(floor.layers[i].id===currentLayerId){layer=floor.layers[i];lIdx=i;break;}if(!layer)return;
