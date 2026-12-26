@@ -385,14 +385,6 @@ async function socketGetState(sid) {
     return res && res.val !== undefined ? res.val : null;
 }
 
-async function socketSetState(sid, val) {
-    await socketCall('setState', sid, val);
-}
-
-async function socketReadFile64(adapter, fileName) {
-    return await socketCall('readFile64', adapter, fileName);
-}
-
 async function socketWriteFile64(adapter, fileName, data) {
     // Web Adapter 9.1.12 does not handle Socket.IO 'writeFile' event.
     // Route through 'sendTo' to floorplan-visualizer.0's onMessage(),
@@ -432,10 +424,6 @@ async function socketWriteFile64(adapter, fileName, data) {
             reject(e);
         }
     });
-}
-
-async function socketReadDir(adapter, dirName) {
-    return await socketCall('readDir', adapter, dirName);
 }
 
 // Initialize automatic authentication via ioBroker Web Adapter Socket.IO
