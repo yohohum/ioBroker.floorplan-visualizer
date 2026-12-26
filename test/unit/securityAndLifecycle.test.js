@@ -208,7 +208,7 @@ class MockAdapter {
                 }
             }
             return true;
-        } catch (e) {
+        } catch {
             return false;
         }
     }
@@ -264,9 +264,9 @@ class MockAdapter {
             fs.renameSync(tempPath, filePath);
         } catch (e) {
             if (fd !== null) {
-                try { fs.closeSync(fd); } catch (_) { /* ignore */ }
+                try { fs.closeSync(fd); } catch { /* ignore */ }
             }
-            try { fs.unlinkSync(tempPath); } catch (_) { /* ignore */ }
+            try { fs.unlinkSync(tempPath); } catch { /* ignore */ }
             throw e;
         }
     }
@@ -2935,7 +2935,7 @@ describe('File Upload Atomic Write Tests', function () {
                 fs.symlinkSync(realFile, symlinkPath);
                 const isSafe = mockAdapter.isPathSafeFromSymlinks(symlinkPath);
                 assert.isFalse(isSafe, 'Symlink should be detected as unsafe');
-            } catch (e) {
+            } catch {
                 // Symlinks might not be supported in test environment
                 this.skip();
             }
@@ -3193,7 +3193,7 @@ describe('Config Consistency Tests', function () {
                 }
             };
             // This would throw in real implementation
-        } catch (e) {
+        } catch {
             // Expected
         }
     });

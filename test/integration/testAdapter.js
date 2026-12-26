@@ -250,7 +250,7 @@ tests.integration(adapterDir, {
                     try {
                         const response = await axios.get(`http://127.0.0.1:${port}/api/version`, { timeout: 2000 });
                         if (response.status === 200) return true;
-                    } catch (e) {
+                    } catch {
                         // Ignore errors, retry
                     }
                     await new Promise(resolve => setTimeout(resolve, 500));
@@ -312,7 +312,7 @@ tests.integration(adapterDir, {
                 let caught = false;
                 try {
                     await axios.get('http://127.0.0.1:8083/api/config', { timeout: 5000 });
-                } catch (e) {
+                } catch {
                     caught = true;
                 }
                 // We do not assert on the specific outcome of port 8083 (it belongs to Web Adapter);
@@ -490,7 +490,7 @@ tests.integration(adapterDir, {
                             allowlistReady = true;
                             break;
                         }
-                    } catch (e) {
+                    } catch {
                         // Ignore, keep polling
                     }
                     await new Promise(resolve => setTimeout(resolve, 500));
