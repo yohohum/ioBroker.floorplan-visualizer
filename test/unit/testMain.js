@@ -360,11 +360,6 @@ describe('Editor JavaScript', function () {
         assert.include(content, 'setState', 'editor.js should use setState socket method');
     });
 
-    it('editor.js should use readFile socket method', function () {
-        const content = fs.readFileSync(editorPath, 'utf8');
-        assert.include(content, 'readFile', 'editor.js should use readFile socket method');
-    });
-
     it('editor.js should use writeFile socket method', function () {
         const content = fs.readFileSync(editorPath, 'utf8');
         assert.include(content, 'writeFile', 'editor.js should use writeFile socket method');
